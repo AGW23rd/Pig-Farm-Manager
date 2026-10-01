@@ -1,0 +1,18 @@
+{
+  "name": "AMS AgriPro Pig Management",
+  "short_name": "AgriPro Farm",
+  "description": "Phone-ready pig farm management for AMS AgriPro.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6faf7",
+  "theme_color": "#2d604d",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
