@@ -2,6 +2,10 @@
 
 A local-first pig-farm management app for herd lifecycle, sow breeding cards, animal health and withdrawal dates, feed, farm finances, and weekly/monthly reports. Farm records are stored in the current browser profile and do not automatically sync between browsers or devices.
 
+## App preview
+
+![AMS AgriPro Pig Management interface](screenshots/pig-management.png)
+
 ## Run locally
 
 ```sh
