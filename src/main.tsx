@@ -8,3 +8,6 @@ createRoot(document.getElementById('root')!).render(
     <PigFarmApp />
   </StrictMode>,
 )
+
+// Keeps the app opening without a signal, once it has been opened online.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js').catch(() => undefined)

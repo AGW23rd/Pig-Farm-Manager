@@ -1,15 +1,14 @@
 {
   "name": "ams-agripro-pig-management",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/dev-all.mjs",
-    "dev:web": "vite --host 127.0.0.1",
-    "dev:full": "node scripts/dev-all.mjs",
+    "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "test": "node --test \"tests/*.test.ts\"",
+    "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
     "fflate": "^0.8.3",
@@ -25,5 +24,8 @@
     "oxlint": "^1.81.0",
     "typescript": "~6.0.2",
     "vite": "^8.3.0"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
