@@ -1,10 +1,12 @@
 import { useState } from 'react'
+import { useAccess } from './access.ts'
+import { LogForm, MoveForm, ReminderForm, SitePick, StaffForm } from './farm-dialogs.tsx'
 import { addDays, daysBetween, showDate, todayIso } from './dates.ts'
 import { BREEDING_STATUSES, PIG_STAGES, newId, normalTag } from './farm-data.ts'
 import type { BreedingRecord, BreedingStatus, FarmData, FarmTransaction, HealthRecord, Pig, PigStage } from './farm-data.ts'
 import { kg, money, numberOrNull, one, percent, plural, statusLabel } from './format.ts'
 import type { Values } from './format.ts'
-import { activeHolds, activeSows, cyclesOf, herdNow, isNursing, isWaiting, performance, receiveFeed } from './rules.ts'
+import { activeHolds, activeSows, breedingSite, cyclesOf, herdBySite, isNursing, isWaiting, performance, receiveFeed, siteOf, sowScores, yearBasis } from './rules.ts'
 import { Day, Dialog, Empty, Form, Num, Pick, Stat, Table, Text } from './ui.tsx'
 
 export type Job =
@@ -12,7 +14,7 @@ export type Job =
   | { kind: 'mating'; sowId?: string }
   | { kind: 'farrow' | 'wean' | 'cycle'; id?: string }
   | {
-      kind: 'sow' | 'leave' | 'weight' | 'pig' | 'health' | 'money' | 'count' | 'feedItem' | 'delivery' | 'feedUse'
+      kind: 'sow' | 'leave' | 'weight' | 'pig' | 'health' | 'money' | 'count' | 'feedItem' | 'delivery' | 'feedUse' | 'log' | 'move' | 'reminder' | 'staff'
       id?: string
       pigId?: string
     }
@@ -26,7 +28,8 @@ const without = <T extends { id: string }>(list: T[], id?: string) => list.filte
 const byTag = (a: Pig, b: Pig) => a.tag.localeCompare(b.tag, undefined, { numeric: true })
 
 export function JobDialog({ farm, job, go, change }: Props) {
-  const today = todayIso(),
+  const { director, me } = useAccess(),
+    today = todayIso(),
     close = () => go(null)
   const save = (f: (farm: FarmData) => FarmData, message: string) => {
     change(f, message)
@@ -38,16 +41,19 @@ export function JobDialog({ farm, job, go, change }: Props) {
 
   if (job.kind === 'menu') {
     const jobs: [string, Job][] = [
+      ['Activity', { kind: 'log' }],
       ['Mating', { kind: 'mating' }],
       ['Farrowing', { kind: 'farrow' }],
       ['Weaning', { kind: 'wean' }],
       ['Treatment or vaccine', { kind: 'health' }],
       ['Feed given', { kind: 'feedUse' }],
       ['Feed bought', { kind: 'delivery' }],
-      ['Sale or cost', { kind: 'money' }],
+      ['Pigs moved, sold or died', { kind: 'move' }],
+      ...(director ? [['Sale or cost', { kind: 'money' }] as [string, Job]] : []),
       ['Weight', { kind: 'weight' }],
       ['Head count', { kind: 'count' }],
       ['New animal', { kind: 'pig' }],
+      ['Date to remember', { kind: 'reminder' }],
     ]
     return (
       <Dialog title="What happened?" onClose={close}>
@@ -60,6 +66,12 @@ export function JobDialog({ farm, job, go, change }: Props) {
         </div>
       </Dialog>
     )
+  }
+
+  const farmForm = { log: LogForm, move: MoveForm, reminder: ReminderForm, staff: StaffForm }[job.kind as string]
+  if (farmForm) {
+    const Show = farmForm
+    return <Show farm={farm} id={'id' in job ? job.id : undefined} close={close} save={save} go={go} />
   }
 
   if (job.kind === 'mating') {
@@ -373,7 +385,7 @@ export function JobDialog({ farm, job, go, change }: Props) {
             hint="From the label or your vet. Enter 0 if none."
             required
           />
-          {!h && <Num label={`Cost (${farm.currency})`} name="cost" step={0.01} hint="Also added to Money" />}
+          {!h && director && <Num label={`Cost (${farm.currency})`} name="cost" step={0.01} hint="Also added to Money" />}
           <Text label="Notes" name="notes" value={h?.notes} wide />
         </Form>
       </Dialog>
@@ -382,7 +394,8 @@ export function JobDialog({ farm, job, go, change }: Props) {
 
   if (job.kind === 'count') {
     const c = farm.headCounts.find((x) => x.id === job.id),
-      now = herdNow(farm).counts
+      at = c?.siteId ?? me?.siteId ?? breedingSite(farm)?.id,
+      now = (herdBySite(farm, today).find((x) => x.site?.id === at) ?? herdBySite(farm, today).find((x) => !x.site))?.counts
     return (
       <Dialog title="Head count" onClose={close}>
         <p className="lead">
@@ -397,6 +410,7 @@ export function JobDialog({ farm, job, go, change }: Props) {
                 headCounts: replace(f.headCounts, {
                   id: c?.id ?? newId(),
                   date: v.date,
+                  siteId: v.siteId,
                   notes: v.notes,
                   counts: Object.fromEntries(PIG_STAGES.map((s) => [s, Number(v[s]) || 0])) as Record<PigStage, number>,
                 }),
@@ -405,9 +419,10 @@ export function JobDialog({ farm, job, go, change }: Props) {
             )
           }
         >
-          <Day label="Counted on" name="date" value={c?.date ?? today} max={today} required wide />
+          <Day label="Counted on" name="date" value={c?.date ?? today} max={today} required />
+          <SitePick farm={farm} value={c ? (c.siteId ?? '') : at} any={c && !c.siteId ? 'Whole farm' : undefined} />
           {PIG_STAGES.map((s) => (
-            <Num key={s} label={`${s}s`} name={s} value={c?.counts[s] ?? now[s]} required />
+            <Num key={s} label={`${s}s`} name={s} value={c?.counts[s] ?? now?.[s] ?? 0} required />
           ))}
           <Text label="Notes" name="notes" value={c?.notes} wide />
         </Form>
@@ -432,6 +447,7 @@ export function JobDialog({ farm, job, go, change }: Props) {
                   reorderAtKg: Number(v.reorderAtKg) || 0,
                   costPerKg: Number(v.costPerKg) || 0,
                   supplier: v.supplier,
+                  siteId: v.siteId,
                 }),
               }),
               'Feed saved.',
@@ -448,6 +464,7 @@ export function JobDialog({ farm, job, go, change }: Props) {
             step="any"
           />
           <Text label="Supplier" name="supplier" value={i?.supplier} />
+          <SitePick farm={farm} value={i?.siteId} any="Both farms" label="Kept at" />
         </Form>
       </Dialog>
     )
@@ -477,7 +494,8 @@ export function JobDialog({ farm, job, go, change }: Props) {
 type Save = (f: (farm: FarmData) => FarmData, message: string) => void
 
 function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean; id?: string; save: Save }) {
-  const [problem, setProblem] = useState(''),
+  const { director } = useAccess(),
+    [problem, setProblem] = useState(''),
     today = todayIso()
   return (
     <Form
@@ -489,7 +507,7 @@ function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean;
           return save(
             (f) => ({
               ...f,
-              feedItems: replace(f.feedItems, receiveFeed(item, amount, cost)),
+              feedItems: replace(f.feedItems, director && cost ? receiveFeed(item, amount, cost) : { ...item, quantityKg: item.quantityKg + amount }),
               transactions: cost
                 ? [
                     {
@@ -547,7 +565,7 @@ function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean;
       />
       <Num label="Amount (kg)" name="kg" step="any" min={0.1} required />
       <Day label="Date" name="date" value={today} max={today} required />
-      {bought ? (
+      {bought && !director ? null : bought ? (
         <Num label={`Total paid (${farm.currency})`} name="cost" step={0.01} hint="Also added to Money" />
       ) : (
         <Text label="Given to" name="group" list={['Whole herd', ...PIG_STAGES.map((s) => `${s}s`)]} value="Whole herd" />
@@ -607,6 +625,7 @@ function PigForm({ farm, id, close, save }: { farm: FarmData; id?: string; close
             breed: v.breed,
             dateOfBirth: v.dateOfBirth,
             pen: v.pen,
+            siteId: v.siteId,
             sireId: v.sireId,
             damId: v.damId,
             origin: v.origin,
@@ -627,6 +646,7 @@ function PigForm({ farm, id, close, save }: { farm: FarmData; id?: string; close
         <Pick label="Sex" name="sex" value={p?.sex ?? 'Unknown'} options={['Unknown', 'Female', 'Male']} />
         <Text label="Breed" name="breed" value={p?.breed} list={[...new Set(farm.pigs.map((x) => x.breed))].filter(Boolean)} />
         <Day label="Born" name="dateOfBirth" value={p?.dateOfBirth} max={todayIso()} />
+        <SitePick farm={farm} value={p ? siteOf(farm, p) : undefined} />
         <Text label="Pen" name="pen" value={p?.pen} />
         <Num label="Weight (kg)" name="weight" step="any" value={p?.currentWeightKg} />
         <Num label="Teats" name="teats" value={p?.teatCount} max={24} />
@@ -652,7 +672,8 @@ function HoldCheck({ names, until }: { names: string; until: string }) {
 }
 
 function LeaveForm({ farm, id, close, save }: { farm: FarmData; id: string; close: () => void; save: Save }) {
-  const [how, setHow] = useState('Sold'),
+  const { director } = useAccess(),
+    [how, setHow] = useState('Sold'),
     today = todayIso(),
     p = farm.pigs.find((x) => x.id === id),
     hold = activeHolds(farm, today).find((h) => h.pigId === id)
@@ -690,7 +711,7 @@ function LeaveForm({ farm, id, close, save }: { farm: FarmData; id: string; clos
       >
         <Pick label="What happened" name="status" options={['Sold', 'Dead', 'Culled']} onChange={setHow} />
         <Day label="Date" name="date" value={today} max={today} required />
-        {how !== 'Dead' && <Num label={`Money received (${farm.currency})`} name="amount" step={0.01} />}
+        {how !== 'Dead' && director && <Num label={`Money received (${farm.currency})`} name="amount" step={0.01} />}
         <Text label={how === 'Sold' ? 'Buyer or note' : 'Cause or note'} name="note" />
         {hold && how !== 'Dead' && <HoldCheck names={p.tag} until={hold.until} />}
       </Form>
@@ -771,7 +792,8 @@ function AnimalCard({ farm, id, go, change }: { farm: FarmData; id: string; go: 
   if (!p) return null
   const cycles = cyclesOf(farm, id),
     stats = performance(cycles),
-    hold = activeHolds(farm, today).find((h) => h.pigId === id)
+    hold = activeHolds(farm, today).find((h) => h.pigId === id),
+    score = p.stage === 'Sow' ? sowScores(farm, today).find((s) => s.sow.id === id) : undefined
   const health = farm.health.filter((h) => h.pigId === id),
     weights = farm.weights.filter((w) => w.pigId === id).sort((a, b) => b.date.localeCompare(a.date)),
     latest = cycles[0]
@@ -867,6 +889,12 @@ function AnimalCard({ farm, id, go, change }: { farm: FarmData; id: string; go: 
                 label="days between litters"
               />
             </div>
+          )}
+          {score && score.mark !== 'Too early' && (
+            <p className="lead">
+              <span className={`chip ${score.mark.replaceAll(' ', '')}`}>{score.mark}</span>{' '}
+              {[score.perYear !== null && `${one(score.perYear)} piglets ${yearBasis(farm)} a year`, ...score.reasons].filter(Boolean).join('; ')}
+            </p>
           )}
           <h3>Breeding</h3>
           <Table

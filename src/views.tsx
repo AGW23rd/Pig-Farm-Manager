@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import type { ReactNode } from 'react'
-import { addMonths, daysBetween, periodOf, showDate, showMonth, todayIso } from './dates.ts'
-import type { Period } from './dates.ts'
+import { useAccess } from './access.ts'
+import { daysBetween, periodOf, showDate, showMonth, todayIso } from './dates.ts'
 import type { Change, Job } from './dialogs.tsx'
 import { PIG_STAGES } from './farm-data.ts'
 import type { FarmData } from './farm-data.ts'
-import { download, fileSafe, kg, money, one, percent, plural, statusLabel, tagOf, treated } from './format.ts'
+import { SiteFilter } from './farm-views.tsx'
+import { kg, money, one, percent, plural, statusLabel, tagOf, treated } from './format.ts'
 import {
   FEED_USED,
   activeHolds,
@@ -14,21 +14,30 @@ import {
   clearFrom,
   countTotal,
   countsFeedTwice,
-  datesToNote,
-  farmReport,
   feedDaysLeft,
   headCountsNewestFirst,
+  herdBySite,
   herdNow,
   lowFeed,
   moneyByMonth,
   performance,
+  siteName,
+  sowScores,
   workFor,
+  yearBasis,
 } from './rules.ts'
 import type { SowState, Task } from './rules.ts'
 import { Empty, Panel, Stat, Table } from './ui.tsx'
-import { buildXlsxWorkbook } from './xlsx-export.ts'
 
-export type ViewProps = { farm: FarmData; go: (job: Job | null) => void; change: Change; show: (section: string) => void }
+export type ViewProps = {
+  farm: FarmData
+  go: (job: Job | null) => void
+  change: Change
+  show: (section: string) => void
+  /** The farm being looked at, or '' for both. */
+  site: string
+  setSite: (id: string) => void
+}
 const newestFirst = <T extends { date: string }>(list: T[]) => [...list].sort((a, b) => b.date.localeCompare(a.date))
 
 function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; go: ViewProps['go']; change: Change }) {
@@ -43,21 +52,21 @@ function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; 
               {late > 0 && <span>{plural(late, 'day')} late</span>}
             </time>
             <div>
-              <button className="link" onClick={() => go({ kind: 'sow', id: t.sow.id })}>
-                {t.sow.tag}
+              <button className="link" onClick={() => go(t.sow ? { kind: 'sow', id: t.sow.id } : { kind: 'reminder', id: t.id.split(':')[1] })}>
+                {t.name}
               </button>
               <span>
                 {t.title}
-                {t.sow.pen && `, pen ${t.sow.pen}`}
+                {t.sow?.pen && `, pen ${t.sow.pen}`}
               </span>
             </div>
             {t.kind === 'farrow' || t.kind === 'wean' ? (
-              <button onClick={() => go({ kind: t.kind === 'farrow' ? 'farrow' : 'wean', id: t.record.id })}>Record</button>
+              <button onClick={() => go({ kind: t.kind === 'farrow' ? 'farrow' : 'wean', id: t.record?.id })}>Record</button>
             ) : t.kind === 'heat' && late >= 0 ? (
-              <button onClick={() => go({ kind: 'mating', sowId: t.sow.id })}>Mated</button>
+              <button onClick={() => go({ kind: 'mating', sowId: t.sow?.id })}>Mated</button>
             ) : late >= 0 ? (
               <button
-                onClick={() => change((f) => ({ ...f, doneSteps: [...f.doneSteps, t.id] }), `${t.title}: done for ${t.sow.tag}.`)}
+                onClick={() => change((f) => ({ ...f, doneSteps: [...f.doneSteps, t.id] }), `${t.title}: done${t.sow ? ` for ${t.name}` : ''}.`)}
               >
                 Done
               </button>
@@ -69,12 +78,17 @@ function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; 
   )
 }
 
-export function Today({ farm, go, change, show }: ViewProps) {
+export function Today({ farm, go, change, show, site, setSite }: ViewProps) {
   const today = todayIso(),
-    work = workFor(farm, today),
+    { director, me } = useAccess(),
+    all = workFor(farm, today),
+    here = <T extends Task>(list: T[]) =>
+      list.filter((t) => (!site || !t.siteId || t.siteId === site) && (director || !t.staffId || t.staffId === me?.staffId)),
+    work = { late: here(all.late), today: here(all.today), soon: here(all.soon), unanswered: here(all.unanswered) },
     holds = activeHolds(farm, today),
     feed = lowFeed(farm, today),
-    herd = herdNow(farm),
+    herds = herdBySite(farm, today).filter((h) => !site || !h.site || h.site.id === site),
+    herd = herdNow(farm, today),
     sows = activeSows(farm, today)
   const month = cashflow(farm, periodOf(today, 'month')),
     check = farm.pigs.filter((p) => p.needsReview && p.status === 'Active'),
@@ -83,6 +97,8 @@ export function Today({ farm, go, change, show }: ViewProps) {
     (s) => [s, sows.filter((x) => x.state === s).length] as const,
   )
   return (
+    <>
+    <SiteFilter farm={farm} site={site} setSite={setSite} />
     <div className="columns">
       <div>
         <Panel title={urgent.length ? `${plural(urgent.length, 'job')} to do` : 'Nothing is due today'} note={showDate(today)}>
@@ -145,13 +161,22 @@ export function Today({ farm, go, change, show }: ViewProps) {
             </ul>
           </Panel>
         )}
-        <Panel
-          title={plural(herd.total, 'pig')}
-          note={herd.countedOn ? `Counted ${showDate(herd.countedOn)}` : 'Tagged animals only'}
-          action={<button onClick={() => go({ kind: 'count' })}>Count</button>}
-        >
-          <Bars rows={PIG_STAGES.filter((s) => herd.counts[s]).map((s) => ({ label: `${s}s`, value: herd.counts[s] }))} />
-        </Panel>
+        {herds.length ? (
+          herds.map((h) => (
+            <Panel
+              key={h.site?.id ?? ''}
+              title={`${h.changed ? 'About ' : ''}${plural(h.total, 'pig')}${h.site ? ` at ${h.site.name}` : ''}`}
+              note={`Counted ${showDate(h.countedOn)}${h.changed ? ', updated by what was recorded since' : ''}`}
+              action={<button onClick={() => go({ kind: 'count' })}>Count</button>}
+            >
+              <Bars rows={PIG_STAGES.filter((s) => h.counts[s]).map((s) => ({ label: `${s}s`, value: h.counts[s] }))} />
+            </Panel>
+          ))
+        ) : (
+          <Panel title={plural(herd.total, 'pig')} note="Tagged animals only" action={<button onClick={() => go({ kind: 'count' })}>Count</button>}>
+            <Bars rows={PIG_STAGES.filter((s) => herd.counts[s]).map((s) => ({ label: `${s}s`, value: herd.counts[s] }))} />
+          </Panel>
+        )}
         <Panel title={plural(sows.length, 'sow')} action={<button onClick={() => show('sows')}>Open</button>}>
           <div className="stats">
             {states.map(([s, n]) => (
@@ -159,14 +184,15 @@ export function Today({ farm, go, change, show }: ViewProps) {
             ))}
           </div>
         </Panel>
-        <Panel title={`Money in ${showMonth(today).split(' ')[0]}`} action={<button onClick={() => show('money')}>Open</button>}>
+        {director && <Panel title={`Money in ${showMonth(today).split(' ')[0]}`} action={<button onClick={() => show('money')}>Open</button>}>
           <div className="stats">
             <Stat value={money(month.income, farm.currency)} label="came in" />
             <Stat value={money(month.expenses, farm.currency)} label="went out" />
           </div>
-        </Panel>
+        </Panel>}
       </div>
     </div>
+    </>
   )
 }
 
@@ -187,10 +213,11 @@ function Bars({ rows, unit }: { rows: { label: string; value: number; tone?: str
 
 export function Sows({ farm, go }: ViewProps) {
   const today = todayIso(),
-    lines = activeSows(farm, today),
-    [state, setState] = useState<SowState | 'All'>('All'),
+    lines = sowScores(farm, today),
+    [state, setState] = useState<SowState | 'All' | 'Look at her'>('All'),
+    basis = yearBasis(farm),
     all = performance(farm.breeding)
-  const shown = lines.filter((l) => state === 'All' || l.state === state)
+  const shown = lines.filter((l) => state === 'All' || l.state === state || l.mark === state)
   return (
     <>
       <Panel
@@ -203,17 +230,17 @@ export function Sows({ farm, go }: ViewProps) {
         }
       >
         <div className="filter" role="group" aria-label="Show sows that are">
-          {(['All', 'Pregnant', 'To confirm', 'Nursing', 'Open'] as const).map((s) => (
+          {(['All', 'Pregnant', 'To confirm', 'Nursing', 'Open', 'Look at her'] as const).map((s) => (
             <button key={s} aria-pressed={state === s} onClick={() => setState(s)}>
-              {s} {s === 'All' ? lines.length : lines.filter((l) => l.state === s).length}
+              {s} {s === 'All' ? lines.length : lines.filter((l) => l.state === s || l.mark === s).length}
             </button>
           ))}
         </div>
         <Table
-          head={['Sow', 'State', 'What is next', 'Litters', 'Born alive', 'Pen']}
+          head={['Sow', 'State', 'What is next', 'Litters', 'Born alive', `${basis === 'weaned' ? 'Weaned' : 'Born alive'} a year`, 'Performance']}
           empty={lines.length ? 'No sows in this group.' : 'No sows yet. Add one, or bring in your sow cards from Settings.'}
           rows={shown.map((l) => {
-            const p = performance(l.cycles),
+            const p = l.stats,
               r = l.latest
             return {
               key: l.sow.id,
@@ -230,7 +257,11 @@ export function Sows({ farm, go }: ViewProps) {
                       : `Due ${showDate(r.expectedFarrowDate)}`,
                 p.litters,
                 one(p.bornAlive),
-                l.sow.pen || '–',
+                one(l.perYear),
+                <>
+                  <span className={`chip ${l.mark.replaceAll(' ', '')}`}>{l.mark}</span>
+                  {l.reasons.length > 0 && <small className="why">{l.reasons.join('; ')}</small>}
+                </>,
               ],
             }
           })}
@@ -249,7 +280,11 @@ export function Sows({ farm, go }: ViewProps) {
               label="days between litters"
             />
           </div>
-          <p className="lead">A dash means too few records hold that number.</p>
+          <p className="lead">
+            A dash means too few records hold that number. “Look at her” points to a reason on her card: two failed matings in a row, open for
+            more than 30 days, two fewer born alive than the herd, or over 20% lost before weaning. “Strong” means more piglets {basis} a year
+            than your average sow.{basis === 'born alive' && ' Record how many are weaned, and sows will be compared on that instead.'}
+          </p>
         </Panel>
       )}
     </>
@@ -276,18 +311,21 @@ export function Herd({ farm, go }: ViewProps) {
         title="Head counts"
         note="Every animal, tagged or not"
         action={
-          <button className="main" onClick={() => go({ kind: 'count' })}>
-            New count
-          </button>
+          <div className="row">
+            <button onClick={() => go({ kind: 'move' })}>Move or sell a group</button>
+            <button className="main" onClick={() => go({ kind: 'count' })}>
+              New count
+            </button>
+          </div>
         }
       >
         <Table
-          head={['Counted', ...PIG_STAGES.map((s) => `${s}s`), 'Total']}
+          head={['Counted', 'Farm', ...PIG_STAGES.map((s) => `${s}s`), 'Total']}
           empty="No head counts yet. Count once a week or month to see your herd grow."
           rows={counts.slice(0, 12).map((c) => ({
             key: c.id,
             onOpen: () => go({ kind: 'count', id: c.id }),
-            cells: [showDate(c.date), ...PIG_STAGES.map((s) => c.counts[s] ?? 0), <b>{countTotal(c)}</b>],
+            cells: [showDate(c.date), siteName(farm, c.siteId) || 'Whole farm', ...PIG_STAGES.map((s) => c.counts[s] ?? 0), <b>{countTotal(c)}</b>],
           }))}
         />
       </Panel>
@@ -386,7 +424,8 @@ export function Health({ farm, go }: ViewProps) {
 }
 
 export function Feed({ farm, go }: ViewProps) {
-  const today = todayIso(),
+  const { director } = useAccess(),
+    today = todayIso(),
     low = new Set(lowFeed(farm, today).map((i) => i.id))
   return (
     <>
@@ -394,7 +433,7 @@ export function Feed({ farm, go }: ViewProps) {
         title="Feed store"
         action={
           <div className="row">
-            <button onClick={() => go({ kind: 'feedItem' })}>New feed</button>
+            {director && <button onClick={() => go({ kind: 'feedItem' })}>New feed</button>}
             <button onClick={() => go({ kind: 'delivery' })}>Feed bought</button>
             <button className="main" onClick={() => go({ kind: 'feedUse' })}>
               Feed given
@@ -403,19 +442,19 @@ export function Feed({ farm, go }: ViewProps) {
         }
       >
         <Table
-          head={['Feed', 'In store', 'Lasts about', 'Cost per kg', 'Supplier']}
+          head={['Feed', 'In store', 'Lasts about', 'Supplier', ...(director ? ['Cost per kg'] : [])]}
           empty="Add the feeds you use to see how long they will last."
           rows={farm.feedItems.map((i) => {
             const days = feedDaysLeft(farm, i, today)
             return {
               key: i.id,
-              onOpen: () => go({ kind: 'feedItem', id: i.id }),
+              onOpen: director ? () => go({ kind: 'feedItem', id: i.id }) : undefined,
               cells: [
                 i.name,
                 <span className={low.has(i.id) ? 'chip late' : ''}>{kg(i.quantityKg)}</span>,
                 days === null ? 'Not enough records' : plural(days, 'day'),
-                money(i.costPerKg, farm.currency),
                 i.supplier || '–',
+                ...(director ? [money(i.costPerKg, farm.currency)] : []),
               ],
             }
           })}
@@ -423,7 +462,7 @@ export function Feed({ farm, go }: ViewProps) {
       </Panel>
       <Panel title="Feed given" note="Last 30 records">
         <Table
-          head={['Date', 'Feed', 'Amount', 'Given to', 'Worth']}
+          head={['Date', 'Feed', 'Amount', 'Given to', ...(director ? ['Worth'] : [])]}
           empty="No feed given yet."
           rows={newestFirst(farm.feedRecords)
             .slice(0, 30)
@@ -434,7 +473,7 @@ export function Feed({ farm, go }: ViewProps) {
                 farm.feedItems.find((i) => i.id === r.feedId)?.name ?? 'Removed feed',
                 kg(r.quantityKg),
                 r.group || '–',
-                money(r.cost, farm.currency),
+                ...(director ? [money(r.cost, farm.currency)] : []),
               ],
             }))}
         />
@@ -527,246 +566,6 @@ export function Money({ farm, go, change }: ViewProps) {
           }))}
         />
       </Panel>
-    </>
-  )
-}
-
-const Line = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div>
-    <dt>{label}</dt>
-    <dd>{children}</dd>
-  </div>
-)
-
-export function Reports({ farm }: ViewProps) {
-  const today = todayIso(),
-    [period, setPeriod] = useState<Period>(() => periodOf(today, 'month')),
-    [noteMonth, setNoteMonth] = useState(() => addMonths(today, 1))
-  const r = farmReport(farm, period),
-    m = (n: number) => money(n, farm.currency),
-    notes = datesToNote(farm, noteMonth, today),
-    title = period.kind === 'month' ? showMonth(period.start) : `${showDate(period.start)} to ${showDate(period.end)}`
-  const move = (by: number) =>
-    setPeriod(
-      periodOf(
-        period.kind === 'month'
-          ? addMonths(period.start, by)
-          : new Date(Date.parse(`${period.start}T12:00:00`) + by * 7 * 864e5).toLocaleDateString('en-CA'),
-        period.kind,
-      ),
-    )
-  const litter = performance(r.farrowed),
-    leavers = [...r.sold, ...r.died, ...r.culled]
-  const exportExcel = () => {
-    const sheets = [
-      {
-        name: 'Summary',
-        headers: ['Measure', 'Value'],
-        rows: [
-          ['Farm', farm.farmName],
-          ['From', period.start],
-          ['To', period.end],
-          ['Matings', r.matings.length],
-          ['Farrowings', r.farrowed.length],
-          ['Piglets born alive', r.bornAlive],
-          ['Stillborn', r.stillborn],
-          ['Litters weaned', r.weaned.length],
-          ['Piglets weaned', r.weanedPiglets],
-          ['Tagged animals sold', r.sold.length],
-          ['Tagged animals died', r.died.length],
-          ['Tagged animals culled', r.culled.length],
-          ['Feed given (kg)', r.feedKg],
-          [`Money in (${farm.currency})`, r.money.income],
-          [`Money out (${farm.currency})`, r.money.expenses],
-          [`Difference (${farm.currency})`, r.money.net],
-        ],
-      },
-      {
-        name: 'Herd',
-        headers: ['Counted', ...PIG_STAGES.map((s) => `${s}s`), 'Total'],
-        rows: r.headCounts.map((c) => [c.date, ...PIG_STAGES.map((s) => c.counts[s] ?? 0), countTotal(c)]),
-      },
-      {
-        name: 'Breeding',
-        headers: [
-          'Sow',
-          'Mated',
-          'Boar',
-          'Due',
-          'Farrowed',
-          'Born alive',
-          'Stillborn',
-          'Weaned',
-          'Piglets weaned',
-          'Result',
-          'Notes',
-        ],
-        rows: [...new Set([...r.matings, ...r.farrowed, ...r.weaned])].map((b) => [
-          tagOf(farm, b.sowId),
-          b.matingDate,
-          b.boarId,
-          b.expectedFarrowDate,
-          b.farrowingDate,
-          b.bornAlive,
-          b.stillborn,
-          b.weaningDate,
-          b.weanedCount,
-          statusLabel(b.status),
-          b.remarks,
-        ]),
-      },
-      {
-        name: 'Health',
-        headers: ['Date', 'Animal or group', 'Type', 'Treatment', 'Dose', 'Withdrawal days', 'Safe to sell from', 'Notes'],
-        rows: r.health.map((h) => [
-          h.date,
-          treated(farm, h),
-          h.type,
-          h.treatment,
-          h.dose,
-          h.withdrawalDays,
-          h.withdrawalDays ? clearFrom(h) : '',
-          h.notes,
-        ]),
-      },
-      {
-        name: 'Money',
-        headers: ['Date', 'Direction', 'For', 'Amount', 'Who', 'Notes'],
-        rows: r.money.rows.map((t) => [t.date, t.direction, t.category, t.amount, t.reference, t.notes]),
-      },
-      { name: 'Dates to note', headers: ['Date', 'Sow', 'What'], rows: notes.map((t) => [t.date, t.sow.tag, t.title]) },
-    ]
-    download(
-      `${fileSafe(farm.farmName)}-${period.kind}-${period.start}.xlsx`,
-      new Uint8Array(buildXlsxWorkbook(sheets)),
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    )
-  }
-  return (
-    <>
-      <div className="reportbar">
-        <div className="filter">
-          <button
-            aria-pressed={period.kind === 'week'}
-            onClick={() => setPeriod(periodOf(period.start > today ? today : period.end < today ? period.end : today, 'week'))}
-          >
-            Week
-          </button>
-          <button aria-pressed={period.kind === 'month'} onClick={() => setPeriod(periodOf(period.start, 'month'))}>
-            Month
-          </button>
-          <button onClick={() => move(-1)} aria-label="Earlier">
-            ←
-          </button>
-          <button onClick={() => move(1)} aria-label="Later" disabled={period.end >= today}>
-            →
-          </button>
-        </div>
-        <div className="row">
-          <button onClick={exportExcel}>Save as Excel</button>
-          <button className="main" onClick={() => window.print()}>
-            Print or save as PDF
-          </button>
-        </div>
-      </div>
-      <article className="report">
-        <header>
-          <p>{farm.farmName}</p>
-          <h1>
-            {period.kind === 'month' ? 'Monthly' : 'Weekly'} report, {title}
-          </h1>
-        </header>
-        <section>
-          <h2>At a glance</h2>
-          <div className="stats">
-            <Stat
-              value={r.headCounts.length ? countTotal(r.headCounts[r.headCounts.length - 1]) : '–'}
-              label="pigs at last count"
-            />
-            <Stat value={r.farrowed.length} label="farrowings" />
-            <Stat value={r.bornAlive} label="piglets born alive" />
-            <Stat value={r.weanedPiglets} label="piglets weaned" />
-            <Stat value={m(r.money.net)} label="in minus out" tone={r.money.net < 0 ? 'minus' : ''} />
-          </div>
-        </section>
-        <section>
-          <h2>Herd</h2>
-          <Table
-            head={['Counted', ...PIG_STAGES.map((s) => `${s}s`), 'Total']}
-            empty="No head counts up to this date."
-            rows={r.headCounts.map((c) => ({
-              key: c.id,
-              cells: [showDate(c.date), ...PIG_STAGES.map((s) => c.counts[s] ?? 0), <b>{countTotal(c)}</b>],
-            }))}
-          />
-          {leavers.length > 0 && <p>Left the herd: {leavers.map((p) => `${p.tag} (${p.status.toLowerCase()})`).join(', ')}.</p>}
-        </section>
-        <section>
-          <h2>Breeding</h2>
-          <dl>
-            <Line label="Matings">{r.matings.length}</Line>
-            <Line label="Born alive per litter">{one(litter.bornAlive)}</Line>
-            <Line label="Stillborn">{r.stillborn}</Line>
-            <Line label="Litters weaned">
-              {r.weaned.length}
-              {r.weanedUncounted > 0 && `, ${r.weanedUncounted} not counted`}
-            </Line>
-          </dl>
-          <Table
-            head={['Sow', 'Farrowed', 'Boar', 'Alive', 'Stillborn', 'Notes']}
-            empty="No farrowings in this period."
-            rows={r.farrowed.map((b) => ({
-              key: b.id,
-              cells: [
-                tagOf(farm, b.sowId),
-                showDate(b.farrowingDate),
-                b.boarId || '–',
-                b.bornAlive ?? '–',
-                b.stillborn ?? '–',
-                b.remarks || '–',
-              ],
-            }))}
-          />
-        </section>
-        <section>
-          <h2>Health</h2>
-          <Table
-            head={['Date', 'Animal or group', 'Treatment', 'Safe to sell from']}
-            empty="No treatments in this period."
-            rows={r.health.map((h) => ({
-              key: h.id,
-              cells: [showDate(h.date), treated(farm, h), h.treatment, h.withdrawalDays ? showDate(clearFrom(h)) : 'Any time'],
-            }))}
-          />
-        </section>
-        <section>
-          <h2>Feed and money</h2>
-          <dl>
-            <Line label="Feed given">{kg(r.feedKg)}</Line>
-            <Line label="Feed given, at cost">{m(r.feedCost)}</Line>
-            <Line label="Money in">{m(r.money.income)}</Line>
-            <Line label="Money out">{m(r.money.expenses)}</Line>
-          </dl>
-        </section>
-        <section>
-          <header className="noteshead">
-            <h2>Dates to note, {showMonth(noteMonth)}</h2>
-            <div className="filter noprint">
-              <button onClick={() => setNoteMonth(addMonths(noteMonth, -1))} aria-label="Earlier month">
-                ←
-              </button>
-              <button onClick={() => setNoteMonth(addMonths(noteMonth, 1))} aria-label="Later month">
-                →
-              </button>
-            </div>
-          </header>
-          <Table
-            head={['Date', 'Sow', 'What']}
-            empty="Nothing planned for this month yet."
-            rows={notes.map((t) => ({ key: t.id, cells: [showDate(t.date), t.sow.tag, t.title] }))}
-          />
-        </section>
-      </article>
     </>
   )
 }

@@ -172,8 +172,8 @@ test('performance uses only litters that were counted', () => {
 test('the herd is the latest head count, or tagged animals when nobody has counted', () => {
   const f = farm({ pigs: [pig('A'), pig('B', { status: 'Sold' })] }),
     counts = { Sow: 41, Boar: 3, Piglet: 66, Weaner: 81, Grower: 183, Porker: 39 }
-  assert.equal(herdNow(f).total, 1)
-  assert.deepEqual([herdNow({ ...f, headCounts: [{ id: '1', date: '2026-12-01', counts, notes: '' }] }).total], [413])
+  assert.equal(herdNow(f, '2026-12-31').total, 1)
+  assert.deepEqual([herdNow({ ...f, headCounts: [{ id: '1', date: '2026-12-01', counts, notes: '' }] }, '2026-12-31').total], [413])
 })
 
 test('reports and the calendar cover the right dates', () => {

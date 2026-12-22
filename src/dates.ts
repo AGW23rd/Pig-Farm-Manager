@@ -4,7 +4,14 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const toIso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const noon = (iso: string) => new Date(`${iso}T12:00:00`)
 
-export const todayIso = () => toIso(new Date())
+/** Where the pigs are. A director abroad must see and record the farm's day, not their own. */
+export const FARM_TIME = 'Africa/Mbabane'
+export const todayIso = (now = new Date(), timeZone = FARM_TIME) => {
+  const part = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now).map((p) => [p.type, p.value]),
+  )
+  return `${part.year}-${part.month}-${part.day}`
+}
 
 export function isIsoDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && toIso(noon(value)) === value

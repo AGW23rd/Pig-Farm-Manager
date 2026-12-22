@@ -1,7 +1,12 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { InstallHelp } from './Join.tsx'
+import { useAccess } from './access.ts'
+import { bringIn } from './sync.ts'
 import { showDate, todayIso } from './dates.ts'
 import { createEmptyFarm, isEmptyFarm, newId, readFarm } from './farm-data.ts'
-import type { FarmData } from './farm-data.ts'
+import type { FarmData, Site } from './farm-data.ts'
+import { isInstalled } from './shared.ts'
 import { exampleFarm } from './example.ts'
 import { saveBackup } from './backup.ts'
 import { plural } from './format.ts'
@@ -99,8 +104,22 @@ export function SowCardButton({ farm, change }: { farm: FarmData; change: Change
   )
 }
 
-export function Settings({ farm, change }: { farm: FarmData; change: Change }) {
-  const [erase, setErase] = useState(false),
+export function Settings({
+  farm,
+  change,
+  leave,
+  waiting,
+  children,
+}: {
+  farm: FarmData
+  change: Change
+  leave: () => Promise<void>
+  waiting: number
+  children?: ReactNode
+}) {
+  const { shared, director, me } = useAccess(),
+    [leaving, setLeaving] = useState(false),
+    [erase, setErase] = useState(false),
     [restore, setRestore] = useState<FarmData | null>(null),
     [problem, setProblem] = useState('')
   const open = async (file?: File) => {
@@ -115,10 +134,27 @@ export function Settings({ farm, change }: { farm: FarmData; change: Change }) {
   return (
     <div className="columns">
       <div>
-        <Panel title="Backup" note={farm.lastBackup ? `Last saved ${showDate(farm.lastBackup)}` : 'Never saved'}>
+        {children}
+        {!isInstalled() && (
+          <Panel title="Install">
+            <InstallHelp />
+          </Panel>
+        )}
+        {shared && (
+          <Panel title={me?.name ?? 'This phone'} note={me?.role}>
+            <p className="lead">
+              {waiting ? `${plural(waiting, 'change')} on this phone still ${waiting === 1 ? 'has' : 'have'} to be sent.` : 'Everything on this phone has been sent.'}
+            </p>
+            <button className="danger" onClick={() => setLeaving(true)}>
+              Sign out this phone
+            </button>
+          </Panel>
+        )}
+        {director && <Panel title="Backup" note={farm.lastBackup ? `Last saved ${showDate(farm.lastBackup)}` : 'Never saved here'}>
           <p className="lead">
-            Your records live only in this browser on this device. Clearing the browser or losing the phone loses them, so save a
-            backup every week. To move to another device, save here and open it there.
+            {shared
+              ? 'The records are kept on the shared farm, so a lost phone loses nothing. Save a copy of your own once a month as well.'
+              : 'Your records live only in this browser on this device. Clearing the browser or losing the phone loses them, so save a backup every week. To move to another device, save here and open it there.'}
           </p>
           <div className="row">
             <button className="main" onClick={() => saveBackup(farm, change)}>
@@ -141,14 +177,14 @@ export function Settings({ farm, change }: { farm: FarmData; change: Change }) {
               {problem}
             </p>
           )}
-        </Panel>
-        <Panel title="Sow cards" note="Read your Excel sow cards into the app">
+        </Panel>}
+        {director && <Panel title="Sow cards" note="Read your Excel sow cards into the app">
           <p className="lead">
             The file is read on this device and is not sent anywhere. You can bring in an updated file again later.
           </p>
           <SowCardButton farm={farm} change={change} />
-        </Panel>
-        <Panel title="Start again">
+        </Panel>}
+        {!shared && <Panel title="Start again">
           <div className="row">
             {isEmptyFarm(farm) && (
               <button onClick={() => change(() => exampleFarm(todayIso()), 'This is an example farm. Nothing in it is real.')}>
@@ -159,13 +195,13 @@ export function Settings({ farm, change }: { farm: FarmData; change: Change }) {
               Erase everything
             </button>
           </div>
-        </Panel>
+        </Panel>}
       </div>
-      <div>
+      {director && <div>
         <Panel title="Farm">
           <Form
-            key={farm.farmName + farm.currency}
-            onSave={(v) => change((f) => ({ ...f, farmName: v.farmName, currency: v.currency }), 'Farm details saved.')}
+            key={farm.farmName + farm.currency + farm.notifyHour}
+            onSave={(v) => change((f) => ({ ...f, farmName: v.farmName, currency: v.currency, notifyHour: Number(v.notifyHour) }), 'Farm details saved.')}
           >
             <Text label="Farm name" name="farmName" value={farm.farmName} required wide />
             <Pick
@@ -174,6 +210,40 @@ export function Settings({ farm, change }: { farm: FarmData; change: Change }) {
               value={farm.currency}
               options={[...new Set(['SZL', 'ZAR', 'BWP', 'MZN', 'NAD', 'LSL', 'ZMW', 'KES', 'USD', farm.currency])]}
             />
+            <Pick
+              label="Morning notification"
+              name="notifyHour"
+              value={String(farm.notifyHour)}
+              options={[4, 5, 6, 7, 8, 9].map((h) => ({ value: String(h), label: `${h}:00` }))}
+            />
+          </Form>
+        </Panel>
+        <Panel title="Places" note="One business, more than one farm">
+          <Form
+            key={JSON.stringify(farm.sites)}
+            onSave={(v) =>
+              change(
+                (f) => ({
+                  ...f,
+                  sites: [
+                    ...f.sites.map((s) => ({ ...s, name: v[`name-${s.id}`], use: v[`use-${s.id}`] as Site['use'] })),
+                    ...(v.newName ? [{ id: newId(), name: v.newName, use: v.newUse as Site['use'] }] : []),
+                  ],
+                }),
+                'Places saved.',
+              )
+            }
+          >
+            {farm.sites.map((s) => (
+              <div className="place wide" key={s.id}>
+                <Text label="Farm" name={`name-${s.id}`} value={s.name} required />
+                <Pick label="Used for" name={`use-${s.id}`} value={s.use} options={['Breeding', 'Growing']} />
+              </div>
+            ))}
+            <div className="place wide">
+              <Text label={farm.sites.length ? 'Add another farm' : 'Name of the first farm'} name="newName" />
+              <Pick label="Used for" name="newUse" value={farm.sites.length ? 'Growing' : 'Breeding'} options={['Breeding', 'Growing']} />
+            </div>
           </Form>
         </Panel>
         <Panel title="Sow routine" note="Days after mating. These make your job list.">
@@ -226,23 +296,37 @@ export function Settings({ farm, change }: { farm: FarmData; change: Change }) {
           </Form>
           <p className="lead">Set a step to day 0 to hide it. Follow your vet’s advice for vaccine days.</p>
         </Panel>
-      </div>
+      </div>}
       {restore && (
         <Dialog title="Open this backup?" onClose={() => setRestore(null)}>
           <p className="lead">
             {restore.farmName}: {plural(restore.pigs.length, 'animal')}, {plural(restore.breeding.length, 'breeding record')},{' '}
             {plural(restore.transactions.length, 'money entry', 'money entries')}
-            {restore.lastBackup && `, saved ${showDate(restore.lastBackup)}`}. It replaces what is in the app now.
+            {restore.lastBackup && `, saved ${showDate(restore.lastBackup)}`}. {shared ? 'Its records are added to the shared farm for everyone. Nothing already there is removed.' : 'It replaces what is in the app now.'}
           </p>
           <footer>
             <button
               className="main"
               onClick={() => {
-                change(() => restore, 'Backup opened.')
+                change((f) => (shared ? bringIn(f, restore) : restore), 'Backup opened.')
                 setRestore(null)
               }}
             >
-              Replace my records
+              {shared ? 'Add to the shared farm' : 'Replace my records'}
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {leaving && (
+        <Dialog title="Sign out this phone?" onClose={() => setLeaving(false)}>
+          <p className="lead">
+            {waiting > 0 && <b>{plural(waiting, 'change')} not sent yet will be lost. </b>}
+            The records are removed from this phone. You need a new code from a director to come back.
+          </p>
+          <footer>
+            <button onClick={() => setLeaving(false)}>Stay</button>
+            <button className="danger" onClick={() => void leave()}>
+              Sign out
             </button>
           </footer>
         </Dialog>

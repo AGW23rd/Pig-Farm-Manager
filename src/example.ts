@@ -85,6 +85,28 @@ export function exampleFarm(today: string): FarmData {
   return {
     ...createEmptyFarm(),
     farmName: 'Example farm',
+    currency: 'SZL',
+    sites: [
+      { id: 'north', name: 'North farm', use: 'Breeding' },
+      { id: 'south', name: 'South farm', use: 'Growing' },
+    ],
+    staff: [
+      { id: 'ann', name: 'Ann', siteId: 'north', job: 'Farrowing house', phone: '', active: true },
+      { id: 'ben', name: 'Ben', siteId: 'north', job: 'Feeding', phone: '', active: true },
+      { id: 'cleo', name: 'Cleo', siteId: 'south', job: 'Growers', phone: '', active: true },
+    ],
+    logs: [
+      { id: id(), date: ago(0), siteId: 'north', category: 'Cleaning', text: 'Washed and limed the farrowing pens', staffIds: ['ann', 'ben'] },
+      { id: id(), date: ago(1), siteId: 'south', category: 'Repairs', text: 'Fixed the water nipple in pen 3', staffIds: ['cleo'] },
+    ],
+    reminders: [
+      { id: id(), date: today, title: 'Order sow meal', siteId: 'north', staffId: 'ben', repeat: 'Never' },
+      { id: id(), date: ago(30), title: 'Weigh the growers', siteId: 'south', staffId: 'cleo', repeat: 'Every week' },
+    ],
+    moves: [
+      { id: id(), date: ago(2), kind: 'Transfer', stage: 'Weaner', count: 12, siteId: 'north', toSiteId: 'south', weightKg: 8.5, notes: '' },
+      { id: id(), date: ago(1), kind: 'Sold', stage: 'Porker', count: 4, siteId: 'south', toSiteId: '', weightKg: 88, notes: 'Example butcher' },
+    ],
     isExample: true,
     pigs: [...sows, ...boars, pig('P14', 'Porker', { dateOfBirth: ago(160), currentWeightKg: 92, pen: 'D2' })],
     breeding,
@@ -119,19 +141,22 @@ export function exampleFarm(today: string): FarmData {
       { id: id(), date: ago(i), feedId: feed.id, quantityKg: 62, group: 'Growers', cost: 396.8, notes: '' },
       { id: id(), date: ago(i), feedId: sowFeed.id, quantityKg: 30, group: 'Sows', cost: 177, notes: '' },
     ]).flat(),
-    headCounts: months.map((date, i) => ({
-      id: id(),
-      date,
-      notes: '',
-      counts: {
-        Sow: 12,
-        Boar: 2,
-        Piglet: [22, 31, 18, 27, 34, 23][i],
-        Weaner: [28, 20, 30, 19, 26, 33][i],
-        Grower: [41, 46, 44, 52, 48, 55][i],
-        Porker: [15, 18, 22, 17, 24, 21][i],
+    headCounts: months.flatMap((date, i) => [
+      {
+        id: id(),
+        date,
+        siteId: 'north',
+        notes: '',
+        counts: { Sow: 12, Boar: 2, Piglet: [22, 31, 18, 27, 34, 23][i], Weaner: [28, 20, 30, 19, 26, 33][i], Grower: 0, Porker: 0 },
       },
-    })),
+      {
+        id: id(),
+        date,
+        siteId: 'south',
+        notes: '',
+        counts: { Sow: 0, Boar: 0, Piglet: 0, Weaner: 8, Grower: [41, 46, 44, 52, 48, 55][i], Porker: [15, 18, 22, 17, 24, 21][i] },
+      },
+    ]),
     doneSteps: breeding
       .filter((r) => r.status === 'Confirmed pregnant')
       .flatMap((r) => [

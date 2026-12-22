@@ -1,7 +1,10 @@
 # Notes for working on this project
 
-- Farm records live in the browser's local storage, under the key in `src/farm-data.ts`. Old saves must still open: `readFarm` upgrades them.
-- Rules about pigs, dates, money and feed go in `src/rules.ts`, which has no screens, and each gets a test in `tests/`.
-- Sow cards are read in the browser by `src/sowcard-import.ts`. Report doubtful data; never drop it silently.
+- Rules about pigs, dates, money and feed go in `src/rules.ts`, which has no screens, and each gets a test in `tests/`. The server uses them too.
+- Every change to the farm goes through `change(...)`. `src/sync.ts` works out what to send, so keep records in lists with an `id`.
+- What a worker may see or do is decided in `server/api.ts`. Hiding a button is not enough.
+- Feed in store is sent as an amount added or taken, never as a total, so two phones cannot overwrite each other.
+- Old saves and backups must still open: `readFarm` upgrades them.
+- Sow cards: report doubtful data; never drop it silently.
 - Never commit real farm records. `src/example.ts` is invented.
 - Run `npm run lint`, `npm test` and `npm run build` before a pull request.
