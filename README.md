@@ -1,60 +1,61 @@
-# AMS AgriPro Pig Farm Manager
+# AMS AgriPro farm app
 
-**Know what to do on the farm today, and have the monthly report ready.**
+**One app for both farms: what to do today, everything that happened, and the monthly report ready.**
 
 [![checks](https://github.com/AGW23rd/Pig-Farm-Manager/actions/workflows/checks.yml/badge.svg)](https://github.com/AGW23rd/Pig-Farm-Manager/actions/workflows/checks.yml)
 
-![The Today page: farrowings, vaccinations and weanings due, animals that must not be sold yet, and the herd count](screenshots/today.png)
+![The Today page](screenshots/today.png)
 
 *The pictures show the built-in example farm. Nothing in it is real.*
 
 ## What it does
 
-- **Today:** matings turn into a job list with feed reminders, vaccinations, farrowings, weanings and heat checks.
-- **Sows:** one card per sow with every litter, and averages for born alive, weaned and days between litters.
-- **Medicine withdrawal:** shows which animals must not be sold yet, and asks before a sale goes through.
-- **Feed:** how much is in store and about how many days it will last.
-- **Money:** what came in and went out, month by month.
-- **Reports:** weekly or monthly, with the herd trend and next month's dates to note. Print it, save a PDF or export Excel.
+- **Installs on Android and iPhone** from a link, without an app store, and opens without a signal.
+- **Shared:** directors and workers see the same records. Changes made without a signal are sent later.
+- **Morning notifications:** each phone is told what has to be done that day.
+- **Today and Dates:** farrowings, vaccinations, weanings, heat checks, and any date you add.
+- **Log:** a diary of both farms, with who did it.
+- **Sows:** one card each, with her litters and how she compares with the herd.
+- **Herd:** head counts per farm, and pigs moved, sold or died in between.
+- **Reports:** the monthly report writes and stores itself. Save any report as Word, Excel or PDF, and keep older files beside it.
+- **Medicine withdrawal, feed and money**, as before.
 
-It works on a phone or a computer, and every change can be undone.
+Directors see everything. Workers record and see farm work, but not money, prices or reports. The server enforces this, not only the screens.
 
 <img src="screenshots/phone.png" width="300" alt="The Today page on a phone">
 
-## Start it
+## Put it online
 
-You need [Node.js](https://nodejs.org) 22.18 or newer.
+You need this repository and a free [Cloudflare](https://dash.cloudflare.com/sign-up) account.
 
-```sh
-npm install
-npm run dev
-```
+1. In Cloudflare, open **Workers & Pages**, choose **Create**, then **Import a repository**, and pick this one.
+2. Set the build command to `npm run build` and the deploy command to `npx wrangler deploy`. Deploy. The database is created for you.
+3. In the new Worker, open **Settings**, then **Variables and Secrets**. Add a **Secret** named `SETUP_CODE`: at least 8 letters or numbers that nobody could guess.
+4. Open the app's address, choose **I am setting up the farm for the first time**, and type that code and your name. It works once.
+5. Under **Team**, invite the others. Each gets their own code to use once.
 
-Open <http://127.0.0.1:5173> and choose **Look around an example farm**.
+Later changes to the `main` branch go online by themselves. If every director loses their phone, change `SETUP_CODE` in Cloudflare to a new one and use it to come back in.
 
-`npm run build` makes a `dist` folder that any web host can serve. Once opened from a secure (https) address, the app also opens without a signal.
+## Records
 
-## Bring in Excel sow cards
-
-Choose your `.xlsx` file under **Settings**. The app reads it on your device, shows how many sows it found, and lists anything that looks wrong before you add it.
-
-Each sow needs her own sheet, named with her tag, holding an `EARTAG` label and a table with a `DATE MATED` heading. Rows and columns may sit in different places on different cards. Importing a newer file later fills in blanks and never overwrites what you typed in the app.
-
-## Your records
-
-Records stay in one browser on one device. They are not sent anywhere, and they are **not shared between phones**. Save a backup every week from **Settings**. To move to another device, open the backup there.
-
-If you used version 1 to import sow cards, some sows may be missing or joined together. Save a backup, erase, and import the file again.
+They live in the Cloudflare database, with a copy on each phone. A director can also save a backup file under **Settings**; do this once a month. **Never commit real farm records to this repository.**
 
 ## For developers
 
 | Part | File |
 |---|---|
-| Rules: jobs, withdrawal, feed, money, averages | `src/rules.ts` |
+| Rules: jobs, herd, sows, diary, feed, money | `src/rules.ts` |
+| Reports | `src/report.ts`, `src/docx-export.ts` |
+| Changes that phones share | `src/sync.ts`, `src/shared.ts` |
+| Server: people, access, records | `server/api.ts` |
+| Morning notifications and the monthly report | `server/daily.ts`, `server/push.ts` |
 | Excel sow cards | `src/sowcard-import.ts` |
-| Saved data and upgrades | `src/farm-data.ts` |
-| Screens | `src/views.tsx`, `src/dialogs.tsx`, `src/Settings.tsx` |
 
-`npm test` runs the rules, `npm run lint` checks the code. Do not commit real farm records.
+```sh
+npm install
+npm run dev        # the app alone, records on this device only
+npm run build && npx wrangler dev   # the whole thing, with SETUP_CODE in a file called .dev.vars
+npm test
+```
 
-The sow routine (days 21, 60, 75 and 100, farrowing at 114, weaning at 28) can be changed in Settings. Follow your vet's advice and the medicine label for vaccines and withdrawal times.
+You need Node.js 22.18 or newer. The sow routine can be changed in Settings. Follow your vet's advice and the medicine label for vaccines and withdrawal times.

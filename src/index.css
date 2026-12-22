@@ -50,6 +50,7 @@ h3 {
   margin: 20px 0 8px;
 }
 button,
+.button,
 .file {
   font: inherit;
   font-weight: 600;
@@ -74,6 +75,7 @@ button:disabled {
   cursor: default;
 }
 button.main,
+.button.main,
 .file.main {
   color: #fff;
   background: var(--leaf);
@@ -115,7 +117,8 @@ button.link {
   opacity: 0;
 }
 input,
-select {
+select,
+textarea {
   font: inherit;
   width: 100%;
   min-height: 44px;
@@ -812,5 +815,179 @@ table + .lead {
   .stat b {
     font-size: 15pt;
     white-space: nowrap;
+  }
+}
+
+/* ---------- shared farm, log, dates, joining ---------- */
+.button {
+  text-decoration: none;
+}
+textarea {
+  resize: vertical;
+}
+.sites {
+  margin: 0;
+}
+.opening {
+  padding: 40vh 16px 0;
+  text-align: center;
+  color: var(--soft);
+}
+.signal {
+  flex: none;
+  min-height: 32px;
+  padding: 2px 12px;
+  font-size: 14px;
+  border: 0;
+  color: var(--now);
+  background: var(--nowbg);
+}
+.day h3 {
+  margin-top: 18px;
+}
+.plain small,
+.why {
+  display: block;
+}
+.why {
+  margin-top: 4px;
+  max-width: 44ch;
+}
+.chip.Lookather {
+  color: var(--late);
+  background: var(--latebg);
+}
+.chip.Strong {
+  background: #cfe8d8;
+}
+.ticks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ticks legend {
+  padding: 0;
+  font-weight: 600;
+}
+.ticks label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+.ticks input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  accent-color: var(--leaf);
+}
+.place {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 14px;
+}
+.month {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  max-width: 520px;
+  margin-bottom: 14px;
+  text-align: center;
+}
+.month b {
+  color: var(--soft);
+}
+.month span {
+  position: relative;
+  padding: 10px 0;
+  border-radius: 10px;
+  background: #f5f8f5;
+}
+.month .has {
+  font-weight: 700;
+  background: #cfe8d8;
+}
+.month .is {
+  outline: 2px solid var(--green);
+}
+.month em {
+  position: absolute;
+  top: 1px;
+  right: 5px;
+  font-size: 12px;
+  font-style: normal;
+}
+.install {
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--mist);
+}
+.welcome .install h2 {
+  margin: 0 0 8px;
+}
+.install ol {
+  margin: 0;
+  padding-left: 22px;
+}
+.join {
+  width: min(460px, 100%);
+}
+.join h2 {
+  margin: 0 0 12px;
+}
+.join .row {
+  margin-top: 14px;
+}
+.code {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  margin-bottom: 10px;
+}
+.notes span {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.notes + button {
+  margin-top: 10px;
+}
+.said {
+  margin: 14px 0 0;
+}
+.report section > p + .stats,
+.report section > p + table,
+.report .stats + table {
+  margin-top: 12px;
+}
+@media (max-width: 680px) {
+  nav.more {
+    max-height: 70dvh;
+  }
+  .sites button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+  .place {
+    grid-template-columns: 1fr 120px;
+  }
+}
+@media print {
+  .report table {
+    font-size: 9pt;
+  }
+}
+
+@media (max-width: 680px) {
+  nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .top div {
+    font-size: 17px;
   }
 }

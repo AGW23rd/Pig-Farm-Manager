@@ -3,10 +3,17 @@
 import { addDays, addMonths, daysBetween, inPeriod, periodOf } from './dates.ts'
 import type { Period } from './dates.ts'
 import { PIG_STAGES } from './farm-data.ts'
-import type { BreedingRecord, FarmData, FeedItem, HeadCount, HealthRecord, Pig, PigStage } from './farm-data.ts'
+import type { BreedingRecord, FarmData, FeedItem, HeadCount, HealthRecord, Pig, PigStage, Reminder, Site, Stamped } from './farm-data.ts'
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const mean = (values: number[]) => (values.length ? sum(values) / values.length : null)
+
+/* ---------- places ---------- */
+
+export const breedingSite = (farm: FarmData): Site | undefined => farm.sites.find((s) => s.use === 'Breeding') ?? farm.sites[0]
+export const siteName = (farm: FarmData, id: string | undefined) => farm.sites.find((s) => s.id === id)?.name ?? ''
+/** Where an animal is. Sow cards do not say, so an unmarked animal is at the breeding site. */
+export const siteOf = (farm: FarmData, pig: Pig | undefined) => pig?.siteId || breedingSite(farm)?.id || ''
 
 /* ---------- sows ---------- */
 
@@ -57,21 +64,54 @@ export function activeSows(farm: FarmData, today: string): SowLine[] {
 export type Task = {
   id: string
   date: string
-  kind: 'step' | 'farrow' | 'wean' | 'heat'
+  kind: 'step' | 'farrow' | 'wean' | 'heat' | 'note'
   title: string
-  sow: Pig
-  record: BreedingRecord
+  /** The sow's tag, or who a reminder is for. */
+  name: string
+  siteId: string
+  staffId: string
+  sow?: Pig
+  record?: BreedingRecord
+}
+export type SowTask = Task & { sow: Pig; record: BreedingRecord }
+
+const KEEP_LATE = 14
+const nextDate = (r: Reminder, date: string) =>
+  r.repeat === 'Every day' ? addDays(date, 1) : r.repeat === 'Every week' ? addDays(date, 7) : sameDayNextMonth(r.date, date)
+/** The 31st becomes the last day of a shorter month, then goes back to the 31st. */
+function sameDayNextMonth(first: string, date: string) {
+  const month = addMonths(date, 1),
+    last = periodOf(month, 'month').end,
+    wanted = `${month.slice(0, 8)}${first.slice(8)}`
+  return wanted > last ? last : wanted
+}
+
+/** Dates a reminder falls on up to `until`. Of the missed ones, only the latest still counts. */
+export function reminderDates(r: Reminder, today: string, until: string): string[] {
+  if (r.repeat === 'Never') return r.date <= until ? [r.date] : []
+  let date = r.date
+  const dates: string[] = []
+  if (r.repeat !== 'Every month' && date < today) {
+    const every = r.repeat === 'Every day' ? 1 : 7
+    date = addDays(date, Math.floor(daysBetween(date, today) / every) * every)
+  }
+  for (; date <= until; date = nextDate(r, date)) {
+    if (date <= today) dates.length = 0
+    dates.push(date)
+  }
+  return dates
 }
 
 /** Everything the breeding records say will happen, in date order, with nothing filtered by date. */
-export function plannedWork(farm: FarmData, today: string): Task[] {
+export function plannedWork(farm: FarmData, today: string, until = addDays(today, 100)): Task[] {
   const { steps, gestationDays, weaningDays, heatAfterWeaningDays } = farm.protocol
   const done = new Set(farm.doneSteps),
     tasks: Task[] = []
   for (const { sow, latest: record } of activeSows(farm, today)) {
     if (!record) continue
     const add = (kind: Task['kind'], date: string, title: string, key: string = kind) => {
-      if (date && !done.has(`${record.id}:${key}`)) tasks.push({ id: `${record.id}:${key}`, kind, date, title, sow, record })
+      if (date && !done.has(`${record.id}:${key}`)) 
+        tasks.push({ id: `${record.id}:${key}`, kind, date, title, name: sow.tag, siteId: siteOf(farm, sow), staffId: '', sow, record })
     }
     if (isWaiting(record)) {
       for (const step of steps) if (step.day > 0) add('step', addDays(record.matingDate, step.day), step.label, step.id)
@@ -84,12 +124,20 @@ export function plannedWork(farm: FarmData, today: string): Task[] {
       add('heat', addDays(record.weaningDate, heatAfterWeaningDays), 'Watch for heat')
     }
   }
-  return tasks.sort((a, b) => a.date.localeCompare(b.date) || a.sow.tag.localeCompare(b.sow.tag, undefined, { numeric: true }))
+  for (const r of farm.reminders) {
+    if (!r.date) continue
+    const name = farm.staff.find((s) => s.id === r.staffId)?.name ?? (siteName(farm, r.siteId) || 'Farm')
+    for (const date of reminderDates(r, today, until)) {
+      const id = `note:${r.id}:${date}`
+      if (!done.has(id)) tasks.push({ id, kind: 'note', date, title: r.title, name, siteId: r.siteId, staffId: r.staffId })
+    }
+  }
+  return tasks.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
-const GRACE = { step: 14, heat: 21, farrow: 21, wean: 21 }
+const GRACE = { step: 14, heat: 21, farrow: 21, wean: 21, note: KEEP_LATE }
 
-export type WorkList = { late: Task[]; today: Task[]; soon: Task[]; unanswered: Task[] }
+export type WorkList = { late: Task[]; today: Task[]; soon: Task[]; unanswered: SowTask[] }
 
 /**
  * Sorts the work for a given day. A farrowing or weaning with no result after three weeks is a
@@ -98,13 +146,13 @@ export type WorkList = { late: Task[]; today: Task[]; soon: Task[]; unanswered: 
 export function workFor(farm: FarmData, today: string, horizon = 14): WorkList {
   const list: WorkList = { late: [], today: [], soon: [], unanswered: [] }
   for (const task of plannedWork(farm, today)) {
-    if (task.kind === 'wean' && isWaiting(task.record)) continue // a forecast, for the calendar only
+    if (task.kind === 'wean' && task.record && isWaiting(task.record)) continue // a forecast, for the calendar only
     const late = daysBetween(task.date, today)
     if (late === 0) list.today.push(task)
     else if (late < 0) {
       if (-late <= horizon) list.soon.push(task)
     } else if (late <= GRACE[task.kind]) list.late.push(task)
-    else if (task.kind === 'farrow' || task.kind === 'wean') list.unanswered.push(task)
+    else if (task.kind === 'farrow' || task.kind === 'wean') list.unanswered.push(task as SowTask)
   }
   return list
 }
@@ -139,9 +187,61 @@ export const countTotal = (c: HeadCount) => sum(PIG_STAGES.map((s) => c.counts[s
 export const headCountsNewestFirst = (farm: FarmData) => [...farm.headCounts].sort((a, b) => b.date.localeCompare(a.date))
 
 /** The herd as best known: the latest head count if there is one, otherwise tagged animals. */
-export function herdNow(farm: FarmData): { counts: Record<PigStage, number>; total: number; countedOn?: string } {
-  const latest = headCountsNewestFirst(farm)[0]
-  if (latest) return { counts: latest.counts, total: countTotal(latest), countedOn: latest.date }
+/** Pigs that changed since a count, worked out from births, weanings, moves, sales and deaths. */
+function changesSince(farm: FarmData, date: string, today: string, siteId: string | null) {
+  const change = Object.fromEntries(PIG_STAGES.map((s) => [s, 0])) as Record<PigStage, number>
+  const after = (d: string | undefined) => !!d && d > date && d <= today,
+    here = (id: string) => siteId === null || id === siteId,
+    pigs = new Map(farm.pigs.map((p) => [p.id, p]))
+  for (const r of farm.breeding) {
+    if (!here(siteOf(farm, pigs.get(r.sowId)))) continue
+    if (after(r.farrowingDate)) change.Piglet += r.bornAlive ?? 0
+    if (after(r.weaningDate)) {
+      change.Piglet -= r.weanedCount ?? 0
+      change.Weaner += r.weanedCount ?? 0
+    }
+  }
+  for (const m of farm.moves) {
+    if (!after(m.date)) continue
+    if (here(m.siteId)) change[m.stage] -= m.count
+    if (m.kind === 'Transfer' && here(m.toSiteId)) change[m.stage] += m.count
+    if (m.kind === 'Moved up' && m.toStage && here(m.siteId)) change[m.toStage] += m.count
+  }
+  for (const p of farm.pigs) if (p.status !== 'Active' && after(p.statusDate) && here(siteOf(farm, p))) change[p.stage] -= 1
+  return change
+}
+
+export type SiteHerd = { site?: Site; counts: Record<PigStage, number>; total: number; countedOn: string; changed: boolean }
+
+/** The best estimate for each place: its last head count, moved on by everything recorded since. */
+export function herdBySite(farm: FarmData, today: string): SiteHerd[] {
+  const all = headCountsNewestFirst(farm).filter((c) => c.date <= today)
+  const estimate = (count: HeadCount, site?: Site): SiteHerd => {
+    const change = changesSince(farm, count.date, today, site ? site.id : null)
+    const counts = Object.fromEntries(PIG_STAGES.map((s) => [s, Math.max(0, (count.counts[s] ?? 0) + change[s])])) as Record<
+      PigStage,
+      number
+    >
+    return { site, counts, total: sum(Object.values(counts)), countedOn: count.date, changed: PIG_STAGES.some((s) => change[s] !== 0) }
+  }
+  const perSite = farm.sites.flatMap((site) => {
+    const count = all.find((c) => c.siteId === site.id)
+    return count ? [estimate(count, site)] : []
+  })
+  const whole = all.find((c) => !c.siteId)
+  // A count of the whole farm is used until each place has been counted on its own.
+  if (whole && perSite.length < farm.sites.length) return [estimate(whole)]
+  return perSite.length ? perSite : whole ? [estimate(whole)] : []
+}
+
+export function herdNow(farm: FarmData, today: string): { counts: Record<PigStage, number>; total: number; countedOn?: string } {
+  const herds = herdBySite(farm, today)
+  if (herds.length)
+    return {
+      counts: Object.fromEntries(PIG_STAGES.map((s) => [s, sum(herds.map((h) => h.counts[s]))])) as Record<PigStage, number>,
+      total: sum(herds.map((h) => h.total)),
+      countedOn: herds.map((h) => h.countedOn).sort()[0],
+    }
   const active = farm.pigs.filter((p) => p.status === 'Active')
   const counts = Object.fromEntries(PIG_STAGES.map((s) => [s, active.filter((p) => p.stage === s).length])) as Record<
     PigStage,
@@ -245,6 +345,100 @@ export function performance(records: BreedingRecord[]): Performance {
   }
 }
 
+/** Lines a person should look at, never a verdict: the reasons are always shown beside the mark. */
+export type SowScore = SowLine & {
+  stats: Performance
+  /** Piglets a year at her own pace: weaned where the farm counts them, otherwise born alive. */
+  perYear: number | null
+  mark: 'Too early' | 'Look at her' | 'Strong' | 'Steady'
+  reasons: string[]
+}
+export const LOOK_AT = { failedInRow: 2, openDays: 30, fewerThanHerd: 2, lossShare: 0.2 }
+
+/** Sow cards often leave out how many were weaned. Sows are only compared on a number most litters have. */
+export function yearBasis(farm: FarmData): 'weaned' | 'born alive' {
+  const litters = farm.breeding.filter((r) => r.farrowingDate && !isNursing(r))
+  return litters.filter((r) => r.weanedCount !== null).length > litters.length / 2 ? 'weaned' : 'born alive'
+}
+
+export function sowScores(farm: FarmData, today: string): SowScore[] {
+  const lines = activeSows(farm, today),
+    herd = performance(farm.breeding),
+    basis = yearBasis(farm)
+  const scored = lines.map((line): SowScore => {
+    const stats = performance(line.cycles),
+      reasons: string[] = []
+    const tried = line.cycles.filter((r) => r.matingDate && !isWaiting(r)),
+      won = tried.findIndex((r) => !!r.farrowingDate),
+      failed = tried.slice(0, won < 0 ? undefined : won).filter((r) => r.status === 'Not pregnant' || r.status === 'Miscarried').length
+    if (failed >= LOOK_AT.failedInRow) reasons.push(`${failed} matings in a row without a litter`)
+    if ((line.openDays ?? 0) > LOOK_AT.openDays) reasons.push(`open for ${line.openDays} days`)
+    if (stats.litters >= 2 && stats.bornAlive !== null && herd.bornAlive !== null && herd.bornAlive - stats.bornAlive >= LOOK_AT.fewerThanHerd)
+      reasons.push(`${(herd.bornAlive - stats.bornAlive).toFixed(1)} fewer born alive per litter than the herd`)
+    if (stats.litters >= 2 && (stats.lostBeforeWeaning ?? 0) > LOOK_AT.lossShare)
+      reasons.push(`${Math.round(stats.lostBeforeWeaning! * 100)}% of piglets lost before weaning`)
+    const piglets = basis === 'weaned' ? stats.weaned : stats.bornAlive,
+      perYear = piglets !== null && stats.daysBetweenLitters ? (piglets * 365) / stats.daysBetweenLitters : null
+    return { ...line, stats, perYear, reasons, mark: reasons.length ? 'Look at her' : perYear === null ? 'Too early' : 'Steady' }
+  })
+  const average = mean(scored.flatMap((s) => (s.perYear === null ? [] : [s.perYear])))
+  for (const s of scored) if (s.mark === 'Steady' && average !== null && s.perYear! > average) s.mark = 'Strong'
+  return scored
+}
+
+/* ---------- the farm's diary ---------- */
+
+export type DiaryLine = { key: string; id: string; date: string; siteId: string; what: string; text: string; who: string; by: string; from: string }
+
+const count = (n: number | null, word: string) => (n === null ? '' : `${n} ${word}`)
+
+/** Everything that happened, whichever form it was entered through, newest first. */
+export function diary(farm: FarmData, p: { start: string; end: string }): DiaryLine[] {
+  const lines: DiaryLine[] = [],
+    pigs = new Map(farm.pigs.map((x) => [x.id, x])),
+    names = new Map(farm.staff.map((s) => [s.id, s.name])),
+    feeds = new Map(farm.feedItems.map((f) => [f.id, f]))
+  const add = (from: string, r: { id: string } & Stamped, date: string, siteId: string, what: string, text: string, who = '') => {
+    if (inPeriod(date, p)) lines.push({ key: `${from}:${r.id}:${what}`, id: r.id, date, siteId, what, text, who, by: r.by ?? '', from })
+  }
+  for (const l of farm.logs) add('log', l, l.date, l.siteId, l.category, l.text, l.staffIds.flatMap((id) => names.get(id) ?? []).join(', '))
+  for (const r of farm.breeding) {
+    const sow = pigs.get(r.sowId),
+      tag = `Sow ${sow?.tag ?? '(removed)'}`,
+      at = siteOf(farm, sow)
+    add('cycle', r, r.matingDate, at, 'Mating', `${tag} mated${r.boarId ? ` with ${r.boarId}` : ''}`)
+    const litter = [count(r.bornAlive, 'born alive'), r.stillborn ? `${r.stillborn} stillborn` : ''].filter(Boolean).join(', ')
+    add('cycle', r, r.farrowingDate, at, 'Farrowing', `${tag} farrowed${litter ? `: ${litter}` : ''}`)
+    add('cycle', r, r.weaningDate, at, 'Weaning', `${tag}: litter weaned${r.weanedCount === null ? '' : `, ${r.weanedCount} piglets`}`)
+  }
+  for (const h of farm.health) {
+    const pig = pigs.get(h.pigId)
+    add('health', h, h.date, pig ? siteOf(farm, pig) : '', h.type, `${pig?.tag ?? (h.group || 'Unnamed group')}: ${[h.treatment, h.dose].filter(Boolean).join(', ')}`)
+  }
+  for (const m of farm.moves) add('move', m, m.date, m.siteId, m.kind === 'Transfer' ? 'Moved' : m.kind, moveText(farm, m))
+  for (const x of farm.pigs)
+    if (x.status !== 'Active')
+      add('sow', x, x.statusDate ?? '', siteOf(farm, x), x.status === 'Dead' ? 'Died' : x.status, `${x.stage} ${x.tag}${x.statusNote ? `: ${x.statusNote}` : ''}`)
+  for (const f of farm.feedRecords) {
+    const feed = feeds.get(f.feedId)
+    add('feed', f, f.date, feed?.siteId ?? '', 'Feed given', `${f.quantityKg} kg of ${feed?.name ?? 'feed'}${f.group ? ` to ${f.group.toLowerCase()}` : ''}`)
+  }
+  for (const c of farm.headCounts) add('count', c, c.date, c.siteId ?? '', 'Head count', `${countTotal(c)} pigs counted`)
+  return lines.sort((a, b) => b.date.localeCompare(a.date))
+}
+
+export function moveText(farm: FarmData, m: FarmData['moves'][number]) {
+  const pigs = `${m.count} ${m.stage.toLowerCase()}${m.count === 1 ? '' : 's'}`,
+    weight = m.weightKg ? `, about ${m.weightKg} kg each` : ''
+  const what =
+    m.kind === 'Transfer'
+      ? `${pigs} to ${siteName(farm, m.toSiteId) || 'the other farm'}`
+      : m.kind === 'Moved up'
+        ? `${pigs} moved up to ${(m.toStage ?? m.stage).toLowerCase()}s`
+        : `${pigs} ${m.kind.toLowerCase()}`
+  return `${what}${weight}${m.notes ? `. ${m.notes}` : ''}`
+}
+
 /* ---------- reports ---------- */
 
 export function farmReport(farm: FarmData, p: Period) {
@@ -262,6 +456,9 @@ export function farmReport(farm: FarmData, p: Period) {
     sold: left('Sold'),
     died: left('Dead'),
     culled: left('Culled'),
+    moves: farm.moves.filter((m) => inPeriod(m.date, p)),
+    soldCount: left('Sold').length + sum(farm.moves.filter((m) => m.kind === 'Sold' && inPeriod(m.date, p)).map((m) => m.count)),
+    diedCount: left('Dead').length + sum(farm.moves.filter((m) => m.kind === 'Died' && inPeriod(m.date, p)).map((m) => m.count)),
     health: farm.health.filter((h) => inPeriod(h.date, p)),
     feedKg: Math.round(sum(farm.feedRecords.filter((r) => inPeriod(r.date, p)).map((r) => r.quantityKg)) * 10) / 10,
     feedCost: Math.round(sum(farm.feedRecords.filter((r) => inPeriod(r.date, p)).map((r) => r.cost)) * 100) / 100,
@@ -274,5 +471,9 @@ export function farmReport(farm: FarmData, p: Period) {
 }
 
 /** The month's calendar of steps, farrowings and weanings, for the wall or the monthly report. */
-export const datesToNote = (farm: FarmData, month: string, today: string) =>
-  plannedWork(farm, today).filter((t) => inPeriod(t.date, periodOf(month, 'month')))
+export function datesToNote(farm: FarmData, month: string, today: string) {
+  const p = periodOf(month, 'month'),
+    daily = new Set(farm.reminders.filter((r) => r.repeat === 'Every day').map((r) => r.id))
+  // Something done every day is routine, not a date to note.
+  return plannedWork(farm, today, p.end).filter((t) => inPeriod(t.date, p) && !(t.kind === 'note' && daily.has(t.id.split(':')[1])))
+}

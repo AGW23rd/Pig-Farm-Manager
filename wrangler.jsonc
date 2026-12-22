@@ -1,0 +1,11 @@
+{
+  // One deploy puts up the app, the shared records and the morning notifications.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ams-agripro-farm",
+  "main": "server/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./dist", "run_worker_first": ["/api/*"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "ams-agripro-farm" }],
+  "triggers": { "crons": ["5 * * * *"] },
+  "observability": { "enabled": true }
+}

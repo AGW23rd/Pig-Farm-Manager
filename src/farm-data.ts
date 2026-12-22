@@ -18,6 +18,7 @@ export type Pig = {
   teatCount?: number | null
   farrowSureDate?: string
   pen: string
+  siteId?: string
   sireId: string
   damId: string
   origin: string
@@ -73,7 +74,7 @@ export type HealthRecord = {
 }
 
 export type WeightRecord = { id: string; pigId: string; date: string; weightKg: number }
-export type FeedItem = { id: string; name: string; quantityKg: number; reorderAtKg: number; costPerKg: number; supplier: string }
+export type FeedItem = { id: string; siteId?: string; name: string; quantityKg: number; reorderAtKg: number; costPerKg: number; supplier: string }
 export type FeedRecord = {
   id: string
   date: string
@@ -96,7 +97,60 @@ export type FarmTransaction = {
 }
 
 /** A walk through the pens with a notebook: how many of each, tagged or not. */
-export type HeadCount = { id: string; date: string; counts: Record<PigStage, number>; notes: string }
+export type HeadCount = { id: string; date: string; siteId?: string; counts: Record<PigStage, number>; notes: string }
+
+/** One business, more than one place. The first breeding site is where sows live unless a card says otherwise. */
+export type Site = { id: string; name: string; use: 'Breeding' | 'Growing' }
+export type Staff = { id: string; name: string; siteId: string; job: string; phone: string; active: boolean }
+
+export const LOG_KINDS = ['Cleaning', 'Feeding', 'Health', 'Breeding', 'Repairs', 'Delivery', 'Visitor', 'Other'] as const
+export type LogEntry = { id: string; date: string; siteId: string; category: string; text: string; staffIds: string[] }
+
+export const REPEATS = ['Never', 'Every day', 'Every week', 'Every month'] as const
+export type Reminder = {
+  id: string
+  date: string
+  title: string
+  siteId: string
+  staffId: string
+  repeat: (typeof REPEATS)[number]
+}
+
+/** A group of untagged pigs that moved, was sold, died or grew into the next stage. */
+export type Move = {
+  id: string
+  date: string
+  kind: 'Transfer' | 'Sold' | 'Died' | 'Moved up'
+  stage: PigStage
+  toStage?: PigStage
+  count: number
+  siteId: string
+  toSiteId: string
+  /** Average weight of one pig. */
+  weightKg: number | null
+  notes: string
+}
+
+export type ReportSection = {
+  title: string
+  text?: string[]
+  stats?: { label: string; value: string }[]
+  table?: { head: string[]; rows: (string | number)[][] }
+}
+export type ReportDoc = { farm: string; title: string; start: string; end: string; sections: ReportSection[] }
+/** Kept as it was written, so later corrections to records do not silently change an old report. */
+export type SavedReport = {
+  id: string
+  kind: 'Monthly' | 'Weekly' | 'File'
+  title: string
+  date: string
+  savedOn: string
+  notes: string
+  doc?: ReportDoc
+  file?: { name: string; type: string; size: number; parts: number }
+}
+/** Added by the shared farm: who last saved the record, and when. */
+export type Stamped = { by?: string; at?: string }
 
 export type ProtocolStep = { id: string; label: string; day: number }
 export type Protocol = { steps: ProtocolStep[]; gestationDays: number; weaningDays: number; heatAfterWeaningDays: number }
@@ -112,6 +166,14 @@ export type FarmData = {
   feedRecords: FeedRecord[]
   transactions: FarmTransaction[]
   headCounts: HeadCount[]
+  sites: Site[]
+  staff: Staff[]
+  logs: LogEntry[]
+  reminders: Reminder[]
+  moves: Move[]
+  reports: SavedReport[]
+  /** Hour of the day, farm time, when phones are told about the day's work. */
+  notifyHour: number
   protocol: Protocol
   /** Protocol steps ticked off, as `${breedingRecordId}:${stepId}`. */
   doneSteps: string[]
@@ -135,7 +197,7 @@ export const DEFAULT_PROTOCOL: Protocol = {
 }
 
 const FARM_KEY = 'ams-agripro.pig-farm.v1'
-const LISTS = [
+export const RECORD_LISTS = [
   'pigs',
   'breeding',
   'health',
@@ -144,13 +206,20 @@ const LISTS = [
   'feedRecords',
   'transactions',
   'headCounts',
-  'doneSteps',
+  'sites',
+  'staff',
+  'logs',
+  'reminders',
+  'moves',
+  'reports',
 ] as const
+export type RecordList = (typeof RECORD_LISTS)[number]
+const LISTS = [...RECORD_LISTS, 'doneSteps'] as const
 
 export function createEmptyFarm(): FarmData {
   return {
-    farmName: 'My Pig Farm',
-    currency: 'ZAR',
+    farmName: 'AMS AgriPro Farms',
+    currency: 'SZL',
     pigs: [],
     breeding: [],
     health: [],
@@ -159,12 +228,19 @@ export function createEmptyFarm(): FarmData {
     feedRecords: [],
     transactions: [],
     headCounts: [],
+    sites: [],
+    staff: [],
+    logs: [],
+    reminders: [],
+    moves: [],
+    reports: [],
+    notifyHour: 6,
     protocol: structuredClone(DEFAULT_PROTOCOL),
     doneSteps: [],
   }
 }
 
-export const isEmptyFarm = (farm: FarmData) => LISTS.every((key) => farm[key].length === 0)
+export const isEmptyFarm = (farm: FarmData) => LISTS.every((key) => key === 'sites' || key === 'staff' || farm[key].length === 0)
 
 /** Turns saved or restored JSON into a farm. Throws, with a reason, rather than dropping records. */
 export function readFarm(value: unknown): FarmData {

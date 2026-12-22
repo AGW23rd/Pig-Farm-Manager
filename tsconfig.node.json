@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "tests", "src/dates.ts", "src/farm-data.ts", "src/rules.ts", "src/sowcard-import.ts", "src/xlsx-export.ts"]
+  "include": ["vite.config.ts", "tests"]
 }

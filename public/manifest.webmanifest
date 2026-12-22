@@ -1,6 +1,7 @@
 {
-  "name": "AMS AgriPro Pig Management",
-  "short_name": "AgriPro Farm",
+  "id": "./",
+  "name": "AMS AgriPro Farm",
+  "short_name": "AMS AgriPro",
   "description": "Phone-ready pig farm management for AMS AgriPro.",
   "start_url": "./",
   "display": "standalone",

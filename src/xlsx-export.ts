@@ -9,7 +9,7 @@ export type WorkbookSheet = {
 }
 
 export function buildXlsxWorkbook(sheets: WorkbookSheet[]) {
-  const safeSheets = sheets.slice(0, 10).map((sheet, index) => ({
+  const safeSheets = sheets.slice(0, 24).map((sheet, index) => ({
     name: sheet.name.slice(0, 31) || `Sheet${index + 1}`,
     headers: sheet.headers,
     rows: sheet.rows,
