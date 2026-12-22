@@ -30,7 +30,7 @@ const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const style = (id: string, name: string, para: string, text: string, type = 'paragraph') =>
   `<w:style w:type="${type}" w:styleId="${id}"${id === 'Normal' ? ' w:default="1"' : ''}><w:name w:val="${name}"/>${id === 'Normal' ? '' : '<w:basedOn w:val="Normal"/>'}<w:pPr>${para}</w:pPr><w:rPr>${text}</w:rPr></w:style>`
 
-export function buildDocx(doc: ReportDoc, notes = ''): Uint8Array {
+export function buildDocx(doc: ReportDoc, notes = '', logo?: Uint8Array): Uint8Array {
   const body = [p(run(doc.farm), 'Subtitle'), p(run(doc.title), 'Title')]
   if (notes) body.push(p(run('Directors’ notes'), 'Heading1'), ...notes.split('\n').map((l) => p(run(l))))
   for (const s of doc.sections) {
@@ -39,10 +39,15 @@ export function buildDocx(doc: ReportDoc, notes = ''): Uint8Array {
     if (s.stats) body.push(table(['Measure', 'Value'], s.stats.map((x) => [x.label[0].toUpperCase() + x.label.slice(1), x.value])))
     if (s.table) body.push(table(s.table.head, s.table.rows))
   }
+  // 640 by 429 pixels, shown 4.6 cm wide at the top of every page, like the farm's letterhead.
+  const [cx, cy] = [1656000, 1110000]
+  const head = logo
+    ? `<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:space="4" w:color="17A850"/></w:pBdr></w:pPr><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="1" name="Logo" descr="${esc(doc.farm)}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="Logo"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`
+    : ''
   const files: Record<string, string> = {
-    '[Content_Types].xml': `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`,
+    '[Content_Types].xml': `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>${logo ? '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' : ''}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>`,
     '_rels/.rels': `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-    'word/_rels/document.xml.rels': `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>`,
+    'word/_rels/document.xml.rels': `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>${logo ? '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' : ''}</Relationships>`,
     'word/styles.xml': `${XML}<w:styles ${NS}>${[
       style('Normal', 'Normal', '<w:spacing w:after="100"/>', '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/>'),
       style('Title', 'Title', '<w:spacing w:after="200"/>', '<w:b/><w:color w:val="1D4D39"/><w:sz w:val="40"/>'),
@@ -51,7 +56,13 @@ export function buildDocx(doc: ReportDoc, notes = ''): Uint8Array {
       style('Cell', 'Table text', '<w:spacing w:before="30" w:after="30"/>', '<w:sz w:val="18"/>'),
     ].join('')}</w:styles>`,
     'word/footer1.xml': `${XML}<w:ftr ${NS}>${p(`${run(`${doc.farm}, ${doc.title}. Page `, '<w:sz w:val="18"/>')}<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`)}</w:ftr>`,
-    'word/document.xml': `${XML}<w:document ${NS}><w:body>${body.join('')}<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    'word/document.xml': `${XML}<w:document ${NS}><w:body>${body.join('')}<w:sectPr>${logo ? '<w:headerReference w:type="default" r:id="rId3"/>' : ''}<w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`,
   }
-  return zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)])))
+  if (logo) {
+    files['word/header1.xml'] = `${XML}<w:hdr ${NS}>${head}</w:hdr>`
+    files['word/_rels/header1.xml.rels'] =
+      `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/></Relationships>`
+  }
+  const parts: Record<string, Uint8Array> = Object.fromEntries(Object.entries(files).map(([k, v]) => [k, strToU8(v)]))
+  return zipSync(logo ? { ...parts, 'word/media/logo.png': logo } : parts)
 }

@@ -149,7 +149,7 @@ export default function PigFarmApp() {
     <AccessContext value={access}>
       <header className="top">
         <div>
-          <PiggyBank size={26} aria-hidden />
+          <img className="mark" src="./mark.svg" alt="" />
           <b>{farm.farmName}</b>
           {inStep && (cloud.waiting > 0 || cloud.offline) && (
             <button className="signal" onClick={() => void cloud.sync()} aria-label={`${cloud.offline ? 'No signal' : 'Sending'}, ${cloud.waiting} waiting. Send now`}>

@@ -164,6 +164,7 @@ function Report({ doc, notes }: { doc: ReportDoc; notes: string }) {
   return (
     <article className="report">
       <header>
+        <img className="logo" src="./logo.svg" alt="" />
         <p>{doc.farm}</p>
         <h1>{doc.title}</h1>
       </header>
@@ -192,6 +193,12 @@ function Report({ doc, notes }: { doc: ReportDoc; notes: string }) {
     </article>
   )
 }
+
+const wordLogo = () =>
+  fetch('./logo.png').then(
+    async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : undefined),
+    () => undefined,
+  )
 
 async function hand(name: string, data: Uint8Array, type: string) {
   const file = new File([data as BlobPart], name, { type })
@@ -351,7 +358,7 @@ export function Reports({ farm, change }: ViewProps) {
           </div>
         )}
         <div className="row">
-          <button onClick={() => void hand(`${name}.docx`, buildDocx(doc, notes), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')}>Word</button>
+          <button onClick={() => void wordLogo().then((logo) => hand(`${name}.docx`, buildDocx(doc, notes, logo), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))}>Word</button>
           <button onClick={() => void hand(`${name}.xlsx`, new Uint8Array(buildXlsxWorkbook(sheetsOf(doc))), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}>
             Excel
           </button>

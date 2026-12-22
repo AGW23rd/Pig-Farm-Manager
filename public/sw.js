@@ -1,5 +1,5 @@
 // Opens the app without a signal, and shows the morning notification. Farm records are not handled here.
-const CACHE = 'farm-book-3'
+const CACHE = 'farm-book-4'
 const HOME = new URL('./', self.registration.scope).href
 
 /** Keeps the page and every file it names, so the first visit is enough to work offline. */
@@ -8,6 +8,7 @@ async function keepPage(page) {
     html = await page.clone().text()
   const files = [...html.matchAll(/(?:src|href)="(\.\/[^"]+)"/g)].map((m) => new URL(m[1], HOME).href)
   if (!files.length) return
+  for (const f of ['mark.svg', 'logo.svg', 'logo.png', 'icon-192.png', 'badge.png']) files.push(new URL(f, HOME).href)
   await Promise.all(files.map(async (f) => (await cache.match(f)) || cache.add(f)))
   await cache.put(HOME, page)
   for (const old of await cache.keys()) if (old.url !== HOME && !files.includes(old.url)) await cache.delete(old)
@@ -53,7 +54,7 @@ self.addEventListener('push', (e) => {
     self.registration.showNotification(said.title || 'Farm work today', {
       body: said.body || 'Open the app to see it.',
       icon: './icon-192.png',
-      badge: './icon-192.png',
+      badge: './badge.png',
       tag: 'farm-day',
     }),
   )

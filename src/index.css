@@ -991,3 +991,20 @@ textarea {
     font-size: 17px;
   }
 }
+
+/* ---------- the farm's logo ---------- */
+.mark {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 4px;
+  border-radius: 9px;
+  background: #fff;
+}
+.logo {
+  display: block;
+  width: 168px;
+}
+.report > header .logo {
+  margin-bottom: 14px;
+}
