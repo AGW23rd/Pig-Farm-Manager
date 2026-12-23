@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { InstallHelp } from './Join.tsx'
 import { useAccess } from './access.ts'
-import { bringIn } from './sync.ts'
+import { alreadyHere, bringIn } from './sync.ts'
 import { showDate, todayIso } from './dates.ts'
 import { createEmptyFarm, isEmptyFarm, newId, readFarm } from './farm-data.ts'
 import type { FarmData, Site } from './farm-data.ts'
@@ -308,7 +308,9 @@ export function Settings({
             <button
               className="main"
               onClick={() => {
-                change((f) => (shared ? bringIn(f, restore) : restore), 'Backup opened.')
+                const twice = shared ? alreadyHere(farm, restore) : 0
+                if (twice) setProblem(`Not added: ${plural(twice, 'animal')} in this file ${twice === 1 ? 'is' : 'are'} already on the farm. Adding the file would show ${twice === 1 ? 'it' : 'them'} twice.`)
+                else change((f) => (shared ? bringIn(f, restore) : restore), 'Backup opened.')
                 setRestore(null)
               }}
             >

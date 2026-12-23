@@ -170,10 +170,10 @@ textarea {
 }
 nav {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 0 4px;
   padding: 0 max(8px, calc(50vw - 608px));
   background: var(--green);
-  overflow-x: auto;
 }
 nav button {
   flex: none;

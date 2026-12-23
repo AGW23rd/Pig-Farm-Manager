@@ -104,3 +104,10 @@ export const applyRows = (farm: FarmData, rows: Row[]) =>
 
 /** Adds what a backup holds to the farm, and removes nothing. */
 export const bringIn = (farm: FarmData, from: FarmData) => applyOps(farm, diffFarm(farm, from).filter((o) => !o.gone))
+
+/** Animals already on the farm under the same tag but from another import. Adding them would show each one twice. */
+export function alreadyHere(farm: FarmData, from: FarmData) {
+  const ids = new Set(farm.pigs.map((p) => p.id)),
+    tags = new Set(farm.pigs.map((p) => `${p.stage}:${p.tag}`))
+  return from.pigs.filter((p) => !ids.has(p.id) && tags.has(`${p.stage}:${p.tag}`)).length
+}

@@ -6,7 +6,7 @@ import { daily, farmClock } from '../server/daily.ts'
 import { b64, encrypt, unb64 } from '../server/push.ts'
 import { createEmptyFarm } from '../src/farm-data.ts'
 import type { FarmData, FeedItem } from '../src/farm-data.ts'
-import { applyOps, applyRows, bringIn, diffFarm } from '../src/sync.ts'
+import { alreadyHere, applyOps, applyRows, bringIn, diffFarm } from '../src/sync.ts'
 import type { Op, Row } from '../src/sync.ts'
 import { testDb } from './d1.ts'
 import { cycle, farm, pig } from './helpers.ts'
@@ -327,4 +327,9 @@ test('last month’s report is written once, and stays deleted if a director del
   await daily(env, new Date('2026-12-01T03:05:00Z'))
   await a.sync()
   assert.equal(a.farm.reports.length, 0)
+})
+test('a file with the same sows from another import is noticed', () => {
+  const now = farm({ pigs: [pig('101')] })
+  assert.equal(alreadyHere(now, farm({ pigs: [pig('101', { id: 'other' }), pig('102')] })), 1)
+  assert.equal(alreadyHere(now, now), 0)
 })
