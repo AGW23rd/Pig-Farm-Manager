@@ -27,7 +27,7 @@ const titles = (tasks: { title: string }[]) => tasks.map((t) => t.title)
 test('dates cross months, leap years and weeks correctly', () => {
   assert.equal(addDays('2024-02-28', 1), '2024-02-29')
   assert.equal(daysBetween('2026-12-31', '2027-01-01'), 1)
-  assert.deepEqual(periodOf('2026-12-20', 'week'), { kind: 'week', start: '2026-12-14', end: '2026-12-20' })
+  assert.deepEqual(periodOf('2026-12-20', 'week'), { kind: 'week', start: '2026-12-20', end: '2026-12-26' })
   assert.deepEqual(periodOf('2028-02-10', 'month'), { kind: 'month', start: '2028-02-01', end: '2028-02-29' })
 })
 

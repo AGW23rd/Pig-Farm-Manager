@@ -135,6 +135,25 @@ export function plannedWork(farm: FarmData, today: string, until = addDays(today
   return tasks.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
+/** Ticks a job off, and writes down that it was done, so it counts in the log and the reports. */
+export function markDone(farm: FarmData, t: Task, today: string, staffId = ''): FarmData {
+  const done = { ...farm, doneSteps: [...farm.doneSteps, t.id] },
+    id = `done-${t.id}`
+  if (t.sow && /:vacc/.test(t.id)) {
+    const shot: HealthRecord = { id, pigId: t.sow.id, date: today, type: 'Vaccination', treatment: t.title, dose: '', withdrawalDays: 0, cost: 0, notes: '' }
+    return { ...done, health: [shot, ...farm.health] }
+  }
+  const entry: FarmData['logs'][number] = {
+    id,
+    date: today,
+    siteId: t.siteId,
+    category: t.sow ? 'Breeding' : 'Other',
+    text: `${t.sow ? `${t.sow.stage} ${t.name}: ` : ''}${t.title}, done`,
+    staffIds: staffId || t.staffId ? [staffId || t.staffId] : [],
+  }
+  return { ...done, logs: [entry, ...farm.logs] }
+}
+
 const GRACE = { step: 14, heat: 21, farrow: 21, wean: 21, note: KEEP_LATE }
 
 export type WorkList = { late: Task[]; today: Task[]; soon: Task[]; unanswered: SowTask[] }

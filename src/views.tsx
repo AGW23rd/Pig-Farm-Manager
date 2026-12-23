@@ -21,6 +21,7 @@ import {
   herdNow,
   lowFeed,
   moneyByMonth,
+  markDone,
   performance,
   siteName,
   sowScores,
@@ -42,6 +43,7 @@ export type ViewProps = {
 const newestFirst = <T extends { date: string }>(list: T[]) => [...list].sort((a, b) => b.date.localeCompare(a.date))
 
 function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; go: ViewProps['go']; change: Change }) {
+  const { me } = useAccess()
   return (
     <ul className="tasks">
       {tasks.map((t) => {
@@ -67,7 +69,7 @@ function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; 
               <button onClick={() => go({ kind: 'mating', sowId: t.sow?.id })}>Mated</button>
             ) : late >= 0 ? (
               <button
-                onClick={() => change((f) => ({ ...f, doneSteps: [...f.doneSteps, t.id] }), `${t.title}: done${t.sow ? ` for ${t.name}` : ''}.`)}
+                onClick={() => change((f) => markDone(f, t, today, me?.staffId ?? ''), `${t.title}: done${t.sow ? ` for ${t.name}` : ''}.`)}
               >
                 Done
               </button>

@@ -17,7 +17,7 @@
 - **Log:** a diary of both farms, with who did it.
 - **Sows:** one card each, with her litters and how she compares with the herd.
 - **Herd:** head counts per farm, and pigs moved, sold or died in between.
-- **Reports:** the monthly report writes and stores itself. Save any report as Word, Excel or PDF, and keep older files beside it.
+- **Reports:** weekly (Sunday to Saturday), monthly and yearly reports write and store themselves. Save any report as Word, Excel or PDF, and keep older files beside it.
 - **Medicine withdrawal, feed and money**, as before.
 
 Directors see everything. Workers record and see farm work, but not money, prices or reports. The server enforces this, not only the screens.
@@ -48,7 +48,7 @@ They live in the Cloudflare database, with a copy on each phone. A director can 
 | Reports | `src/report.ts`, `src/docx-export.ts` |
 | Changes that phones share | `src/sync.ts`, `src/shared.ts` |
 | Server: people, access, records | `server/api.ts` |
-| Morning notifications and the monthly report | `server/daily.ts`, `server/push.ts` |
+| Morning notifications and the finished reports | `server/daily.ts`, `server/push.ts` |
 | Excel sow cards | `src/sowcard-import.ts` |
 
 ```sh

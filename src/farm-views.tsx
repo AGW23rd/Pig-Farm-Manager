@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useAccess } from './access.ts'
-import { addDays, addMonths, periodOf, showDate, showMonth, todayIso } from './dates.ts'
+import { addDays, addMonths, besidePeriod, periodOf, showDate, showMonth, todayIso } from './dates.ts'
 import type { Period } from './dates.ts'
 import type { Job } from './dialogs.tsx'
 import { buildDocx } from './docx-export.ts'
 import type { FarmData, ReportDoc, SavedReport } from './farm-data.ts'
 import { newId } from './farm-data.ts'
 import { download, fileSafe, plural } from './format.ts'
-import { buildReport, reportId } from './report.ts'
+import { KINDS_SAVED, buildReport, reportId } from './report.ts'
 import { datesToNote, diary, siteName } from './rules.ts'
 import type { DiaryLine } from './rules.ts'
 import { getFile, sendFile } from './shared.ts'
@@ -238,14 +238,14 @@ export function Reports({ farm, change }: ViewProps) {
     notes = open?.notes ?? '',
     name = `${fileSafe(doc.farm)}-${fileSafe(doc.title)}`
   const saved = [...farm.reports].sort((a, b) => b.date.localeCompare(a.date) || b.savedOn.localeCompare(a.savedOn))
-  const move = (by: number) => {
+  const move = (by: 1 | -1) => {
     setOpenId('')
-    setPeriod(periodOf(period.kind === 'month' ? addMonths(period.start, by) : addDays(period.start, by * 7), period.kind))
+    setPeriod(besidePeriod(period, by))
   }
-  const store = (fresh: ReportDoc, p: { kind: Period['kind']; start: string; end: string }) => {
-    const id = reportId(p as Period),
+  const store = (fresh: ReportDoc, p: Period) => {
+    const id = reportId(p),
       was = farm.reports.find((r) => r.id === id)
-    const next: SavedReport = { id, kind: p.kind === 'month' ? 'Monthly' : 'Weekly', title: fresh.title, date: p.end, savedOn: today, notes: was?.notes ?? '', doc: fresh }
+    const next: SavedReport = { id, kind: KINDS_SAVED[p.kind], title: fresh.title, date: p.end, savedOn: today, notes: was?.notes ?? '', doc: fresh }
     change((f) => ({ ...f, reports: [next, ...f.reports.filter((r) => r.id !== id)] }), `${fresh.title}: saved with today’s figures.`)
     setOpenId(id)
   }
@@ -282,7 +282,7 @@ export function Reports({ farm, change }: ViewProps) {
       <div className="noprint">
         <Panel
           title="Saved reports"
-          note="The monthly report is written and saved here by itself when a month ends"
+          note="Weekly, monthly and yearly reports are written and saved here by themselves"
           action={
             shared && (
               <label className="file">
@@ -333,7 +333,10 @@ export function Reports({ farm, change }: ViewProps) {
         {open ? (
           <div className="row">
             <button onClick={() => setOpenId('')}>← Live report</button>
-            <button onClick={() => store(buildReport(farm, { kind: open.kind === 'Weekly' ? 'week' : 'month', start: doc.start, end: doc.end }, today), { kind: open.kind === 'Weekly' ? 'week' : 'month', start: doc.start, end: doc.end })}>
+            <button onClick={() => {
+                const p: Period = { kind: open.kind === 'Weekly' ? 'week' : open.kind === 'Yearly' ? 'year' : 'month', start: doc.start, end: doc.end }
+                store(buildReport(farm, p, today), p)
+              }}>
               Update the figures
             </button>
             <button className="danger" onClick={() => remove(open)}>
@@ -345,8 +348,11 @@ export function Reports({ farm, change }: ViewProps) {
             <button aria-pressed={period.kind === 'week'} onClick={() => setPeriod(periodOf(period.end < today ? period.end : today, 'week'))}>
               Week
             </button>
-            <button aria-pressed={period.kind === 'month'} onClick={() => setPeriod(periodOf(period.start, 'month'))}>
+            <button aria-pressed={period.kind === 'month'} onClick={() => setPeriod(periodOf(period.kind === 'year' ? (period.end < today ? period.end : today) : period.start, 'month'))}>
               Month
+            </button>
+            <button aria-pressed={period.kind === 'year'} onClick={() => setPeriod(periodOf(period.start, 'year'))}>
+              Year
             </button>
             <button onClick={() => move(-1)} aria-label="Earlier">
               ←

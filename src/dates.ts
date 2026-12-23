@@ -29,7 +29,7 @@ export function daysBetween(from: string, to: string): number {
   return Math.round((noon(to).getTime() - noon(from).getTime()) / 86_400_000)
 }
 
-export type Period = { kind: 'week' | 'month'; start: string; end: string }
+export type Period = { kind: 'week' | 'month' | 'year'; start: string; end: string }
 
 export function periodOf(anchor: string, kind: Period['kind']): Period {
   const d = noon(isIsoDate(anchor) ? anchor : todayIso())
@@ -40,9 +40,16 @@ export function periodOf(anchor: string, kind: Period['kind']): Period {
       end: toIso(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12)),
     }
   }
-  const monday = addDays(toIso(d), -((d.getDay() + 6) % 7))
-  return { kind, start: monday, end: addDays(monday, 6) }
+  if (kind === 'year') return { kind, start: `${d.getFullYear()}-01-01`, end: `${d.getFullYear()}-12-31` }
+  // The farm's week runs from Sunday to Saturday.
+  const sunday = addDays(toIso(d), -d.getDay())
+  return { kind, start: sunday, end: addDays(sunday, 6) }
 }
+
+/** The period next to this one: -1 is the one before, 1 the one after. */
+export const besidePeriod = (p: Period, by: 1 | -1) => periodOf(by < 0 ? addDays(p.start, -1) : addDays(p.end, 1), p.kind)
+/** The farm counts its weekly reports. Week 190 ended on Saturday 19 December 2026. */
+export const weekNumber = (p: { end: string }) => 190 + Math.round(daysBetween('2026-12-19', p.end) / 7)
 
 export function addMonths(iso: string, months: number): string {
   const d = noon(iso)

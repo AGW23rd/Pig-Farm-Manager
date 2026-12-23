@@ -31,8 +31,8 @@ export function InstallHelp() {
         <h2>Put the app on your iPhone</h2>
         <ol>
           <li>Open this page in Safari.</li>
-          <li>Tap the Share button (a square with an arrow pointing up).</li>
-          <li>Tap “Add to Home Screen”, then “Add”.</li>
+          <li>Tap the Share button (a square with an arrow pointing up). If you do not see it, tap ••• first.</li>
+          <li>Scroll down, tap “Add to Home Screen”, then “Add”.</li>
           <li>Open the new icon and type your code there.</li>
         </ol>
       </div>
