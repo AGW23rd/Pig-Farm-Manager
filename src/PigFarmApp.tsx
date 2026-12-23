@@ -29,6 +29,7 @@ import { Dates, Log, Reports } from './farm-views.tsx'
 import { bringIn } from './sync.ts'
 import { reportFor, reportId, reportsDue } from './report.ts'
 import { workFor } from './rules.ts'
+import { useUpdate } from './update.ts'
 import { canAlert, isApple, isInstalled, useSharedFarm } from './shared.ts'
 import { Feed, Health, Herd, Money, Sows, Today } from './views.tsx'
 
@@ -59,6 +60,7 @@ export default function PigFarmApp() {
       : null,
   )
 
+  const update = useUpdate()
   const tell = useCallback((text: string) => setNotice({ text }), [])
   const cloud = useSharedFarm(!isEmptyFarm(first.farm) && !first.farm.isExample, tell)
   const inStep = cloud.mode === 'shared',
@@ -128,10 +130,19 @@ export default function PigFarmApp() {
     void (navigator as { setAppBadge?: (n: number) => Promise<void> }).setAppBadge?.(jobs).catch(() => undefined)
   }, [farm, today])
 
+  const news = update && (
+    <div className="banner">
+      <p>
+        <b>A new version of the app is ready.</b> Your records stay as they are.
+      </p>
+      <button onClick={() => location.reload()}>Update now</button>
+    </div>
+  )
   if (cloud.mode === 'checking') return <p className="opening">Opening the farm…</p>
   if (cloud.mode === 'join')
     return (
       <main>
+        {news}
         <Join
           problem={cloud.problem}
           join={cloud.join}
@@ -183,6 +194,7 @@ export default function PigFarmApp() {
         </button>
       </nav>
       <main>
+        {news}
         {farm.isExample && (
           <div className="banner">
             <p>
