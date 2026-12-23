@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { strFromU8, unzipSync } from 'fflate'
-import { periodOf, todayIso } from '../src/dates.ts'
+import { periodOf, todayIso, weekNumber } from '../src/dates.ts'
 import { buildDocx } from '../src/docx-export.ts'
 import { exampleFarm } from '../src/example.ts'
 import type { HeadCount, Move, Reminder } from '../src/farm-data.ts'
-import { buildReport, monthlyReport } from '../src/report.ts'
-import { datesToNote, diary, herdBySite, herdNow, reminderDates, sowScores, workFor } from '../src/rules.ts'
+import { buildReport, reportFor, reportsDue } from '../src/report.ts'
+import { datesToNote, diary, herdBySite, herdNow, markDone, reminderDates, sowScores, workFor } from '../src/rules.ts'
 import { cycle, farm, pig } from './helpers.ts'
 
 const sites = [
@@ -103,11 +103,11 @@ test('the monthly report adds up, compares, and lists the next two months', () =
   assert.deepEqual(part('Compared').table!.rows.find((r) => r[0] === 'Born alive'), ['Born alive', '12', '0', 'up 12'])
   const weeks = part('Week by week').table!.rows
   assert.equal(weeks.reduce((n, r) => n + Number(r[3]), 0), 12)
-  assert.match(String(weeks[0][0]), /1 Nov to Sun 1 Nov/)
+  assert.match(String(weeks[0][0]), /^184: Sun 1 Nov to Sat 7 Nov/)
   assert.ok(doc.sections.some((s) => s.title === 'Dates to note, December 2026') && doc.sections.some((s) => s.title === 'Dates to note, January 2027'))
 })
 test('a month with no records gets no report', () => {
-  assert.equal(monthlyReport(farm({ sites }), periodOf('2026-11-01', 'month'), '2026-12-01'), null)
+  assert.equal(reportFor(farm({ sites }), periodOf('2026-11-01', 'month'), '2026-12-01'), null)
 })
 test('the Word report is safe for any text', () => {
   const doc = buildReport(exampleFarm('2026-12-22'), periodOf('2026-12-01', 'month'), '2026-12-22')
@@ -127,4 +127,40 @@ test('a report for a month still running says so', () => {
 test('today is the farm’s day, wherever the phone is', () => {
   assert.equal(todayIso(new Date('2026-12-22T21:59:00Z')), '2026-12-22')
   assert.equal(todayIso(new Date('2026-12-22T22:01:00Z')), '2026-12-23')
+})
+test('the farm’s weeks run Sunday to Saturday and carry its own numbers', () => {
+  assert.equal(weekNumber(periodOf('2026-11-28', 'week')), 187)
+  assert.equal(weekNumber(periodOf('2026-12-13', 'week')), 190)
+  assert.equal(weekNumber(periodOf('2026-12-23', 'week')), 191)
+  assert.equal(buildReport(farm({}), periodOf('2026-12-23', 'week'), '2026-12-27').title, 'Week 191 report, Sun 20 Dec to Sat 26 Dec')
+})
+test('reports are due when their week, month or year has ended, from the day the app took over', () => {
+  const due = (day: string) => reportsDue(day).map((p) => `${p.kind} ${p.start}`)
+  assert.deepEqual(due('2026-12-26'), [])
+  assert.deepEqual(due('2026-12-27'), ['week 2026-12-20'])
+  assert.deepEqual(due('2027-01-01'), ['week 2026-12-20', 'month 2026-12-01'])
+  assert.deepEqual(due('2028-01-01').at(-1), 'year 2027-01-01')
+})
+test('the yearly report adds up its months and says what it covers', () => {
+  const f = farm({
+    pigs: [pig('101')],
+    breeding: [cycle('101', { farrowingDate: '2026-02-03', bornAlive: 10, weanedCount: 9, weaningDate: '2026-03-03' }), cycle('101', { farrowingDate: '2026-07-03', bornAlive: 12 })],
+    moves: [move({ kind: 'Sold', stage: 'Porker', count: 7, date: '2026-12-01' })],
+  })
+  const doc = buildReport(f, periodOf('2026-05-05', 'year'), '2027-01-01'),
+    part = (t: string) => doc.sections.find((s) => s.title === t)!
+  assert.equal(doc.title, 'Yearly report, 2026')
+  assert.equal(part('Month by month').table!.rows.reduce((n, r) => n + Number(r[3]), 0), 22)
+  assert.deepEqual(part('Each sow this year').table!.rows, [['101', 2, 22, 9]])
+  assert.match(part('What these figures cover').text!.join(' '), /recorded from Tue 1 Dec.*No money recorded/)
+  assert.ok(doc.sections.some((s) => s.title === 'Dates to note, January 2027'))
+})
+test('a job ticked off is written down where the reports count it', () => {
+  const f = farm({ sites, pigs: [pig('101')], breeding: [cycle('101', { id: 'c', matingDate: '2026-10-08' })], reminders: [remind({ date: '2026-12-22', title: 'Wash pens', siteId: 's' })] })
+  const work = workFor(f, '2026-12-22').today
+  let done = f
+  for (const t of work) done = markDone(done, t, '2026-12-22', 'ann')
+  assert.equal(workFor(done, '2026-12-22').today.length, 0)
+  assert.equal(done.health[0].type, 'Vaccination')
+  assert.deepEqual([done.logs[0].text, done.logs[0].staffIds, done.logs[0].siteId], ['Wash pens, done', ['ann'], 's'])
 })

@@ -16,6 +16,9 @@ export function money(amount: number, currency: string) {
   }
 }
 export const kg = (n: number) => `${n.toLocaleString('en-ZA', { maximumFractionDigits: 1 })} kg`
+/** Feed comes in bags of 50 kg. */
+export const BAG_KG = 50
+export const bags = (n: number) => `${(Math.round((n / BAG_KG) * 100) / 100).toLocaleString('en-ZA')} ${n === BAG_KG ? 'bag' : 'bags'} (${kg(n)})`
 export const one = (n: number | null) => (n === null ? '–' : n.toFixed(1))
 export const percent = (n: number | null) => (n === null ? '–' : `${Math.round(n * 100)}%`)
 export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`

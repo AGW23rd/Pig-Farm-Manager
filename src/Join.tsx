@@ -31,8 +31,8 @@ export function InstallHelp() {
         <h2>Put the app on your iPhone</h2>
         <ol>
           <li>Open this page in Safari.</li>
-          <li>Tap the Share button (a square with an arrow pointing up).</li>
-          <li>Tap “Add to Home Screen”, then “Add”.</li>
+          <li>Tap the Share button (a square with an arrow pointing up). If you do not see it, tap ••• first.</li>
+          <li>Scroll down, tap “Add to Home Screen”, then “Add”.</li>
           <li>Open the new icon and type your code there.</li>
         </ol>
       </div>
@@ -70,7 +70,7 @@ export function Join({ problem, join, example }: { problem: string; join: (code:
     <section className="welcome">
       <img className="logo" src="./logo.svg" alt="AMS AgriPro Farms" />
       <h1>AMS AgriPro farm app</h1>
-      <p>The farm’s records, jobs and reports, shared by the directors and workers of both farms.</p>
+      <p>The farm’s records, jobs and reports, shared by the directors, the farm manager and the farm assistants.</p>
       <InstallHelp />
       {first ? (
         <>

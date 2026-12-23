@@ -10,6 +10,7 @@ import { Dialog, Empty, Form, Panel, Pick, Table, Text } from './ui.tsx'
 import type { ViewProps } from './views.tsx'
 
 type Person = Me & { phones: number; alerts: number; seen: string | null }
+const TITLES = { Director: 'Director', Manager: 'Farm manager', Worker: 'Farm assistant' }
 type Invite = { name: string; code: string }
 
 function InviteCode({ invite, onClose }: { invite: Invite; onClose: () => void }) {
@@ -45,6 +46,7 @@ function Phones({ farm }: { farm: FarmData }) {
     [problem, setProblem] = useState(''),
     [adding, setAdding] = useState(false),
     [invite, setInvite] = useState<Invite | null>(null),
+    [changing, setChanging] = useState<Person | null>(null),
     [removing, setRemoving] = useState<Person | null>(null)
   const load = useCallback(
     () =>
@@ -70,7 +72,7 @@ function Phones({ farm }: { farm: FarmData }) {
   return (
     <Panel
       title="Who has the app"
-      note="Directors see everything. Workers see jobs and records, but not money or reports."
+      note="Directors see everything. The farm manager sees everything except money. Farm assistants see jobs and records, but not money or reports."
       action={
         <button className="main" onClick={() => setAdding(true)}>
           Invite someone
@@ -88,13 +90,14 @@ function Phones({ farm }: { farm: FarmData }) {
           <li key={p.id}>
             <b>{p.name}</b>
             <span>
-              {p.role}
+              {TITLES[p.role]}
               {p.siteId && `, ${siteName(farm, p.siteId)}`}
               <small>
                 {p.phones ? `Last used ${showDate((p.seen ?? '').slice(0, 10))}. Notifications ${p.alerts ? 'on' : 'off'}.` : 'Has not joined yet.'}
               </small>
             </span>
             <button onClick={() => void attempt(async () => setInvite({ name: p.name, code: (await api<{ code: string }>('POST', `people/${p.id}/code`)).code }))}>New code</button>
+            {p.id !== me?.id && <button onClick={() => setChanging(p)}>Change role</button>}
             {p.id !== me?.id && (
               <button className="danger" onClick={() => setRemoving(p)}>
                 Remove
@@ -122,15 +125,43 @@ function Phones({ farm }: { farm: FarmData }) {
               name="role"
               options={[
                 { value: 'Director', label: 'Director' },
-                { value: 'Worker', label: 'Worker' },
+                { value: 'Manager', label: 'Farm manager' },
+                { value: 'Worker', label: 'Farm assistant' },
               ]}
             />
-            <Pick label="Same person as" name="staffId" options={[{ value: '', label: 'Not on the staff list' }, ...farm.staff.map((s) => ({ value: s.id, label: s.name }))]} hint="For workers, so their own reminders reach them" />
+            <Pick label="Same person as" name="staffId" options={[{ value: '', label: 'Not on the staff list' }, ...farm.staff.map((s) => ({ value: s.id, label: s.name }))]} hint="For farm staff, so their own reminders reach them" />
             <SitePick farm={farm} value="" any="Both farms" label="Gets jobs for" />
           </Form>
         </Dialog>
       )}
       {invite && <InviteCode invite={invite} onClose={() => setInvite(null)} />}
+      {changing && (
+        <Dialog title={`What is ${changing.name}?`} onClose={() => setChanging(null)}>
+          <Form
+            save="Save"
+            onSave={(v) =>
+              void attempt(async () => {
+                const id = changing.id
+                setChanging(null)
+                await api('POST', `people/${id}/role`, { role: v.role })
+              })
+            }
+          >
+            <Pick
+              label="They are a"
+              name="role"
+              value={changing.role}
+              options={[
+                { value: 'Director', label: 'Director: sees everything' },
+                { value: 'Manager', label: 'Farm manager: everything except money' },
+                { value: 'Worker', label: 'Farm assistant: no money or reports' },
+              ]}
+              hint="Their phone follows the next time it is online. They do not need a new code."
+              wide
+            />
+          </Form>
+        </Dialog>
+      )}
       {removing && (
         <Dialog title={`Remove ${removing.name}?`} onClose={() => setRemoving(null)}>
           <p className="lead">Their phone loses access and its copy of the records the next time it is online. What they recorded stays.</p>
@@ -204,7 +235,7 @@ export function Team({ farm, go }: ViewProps) {
         action={
           director && (
             <button className="main" onClick={() => go({ kind: 'staff' })}>
-              New worker
+              New staff member
             </button>
           )
         }

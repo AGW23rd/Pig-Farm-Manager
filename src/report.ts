@@ -1,9 +1,9 @@
 // Writes a report as plain data. The same data is shown on screen, printed, and saved as Word or Excel.
-import { addDays, addMonths, showDate, showMonth } from './dates.ts'
+import { addDays, addMonths, besidePeriod, periodOf, showDate, showMonth, weekNumber } from './dates.ts'
 import type { Period } from './dates.ts'
 import { PIG_STAGES } from './farm-data.ts'
 import type { FarmData, ReportDoc, ReportSection, SavedReport } from './farm-data.ts'
-import { kg, money, one, plural, tagOf, treated } from './format.ts'
+import { bags, money, one, plural, tagOf, treated } from './format.ts'
 import { clearFrom, countTotal, datesToNote, diary, farmReport, herdBySite, lowFeed, performance, siteName, siteOf, sowScores, workFor } from './rules.ts'
 
 export const reportId = (p: Period) => `${p.kind}-${p.start}`
@@ -11,15 +11,19 @@ const signed = (now: number, before: number) => (now === before ? 'same' : now >
 
 export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc {
   const r = farmReport(farm, p),
-    back = p.kind === 'month' ? addMonths(p.start, -1) : addDays(p.start, -7),
-    before = farmReport(farm, { kind: p.kind, start: back, end: addDays(p.start, -1) }),
+    before = farmReport(farm, besidePeriod(p, -1)),
     m = (n: number) => money(n, farm.currency),
     d = (iso: string) => showDate(iso, p.end),
     asOf = p.end < today ? p.end : today,
     litter = performance(r.farrowed),
     word = p.kind,
     herds = herdBySite(farm, asOf),
-    title = `${word === 'month' ? 'Monthly' : 'Weekly'} report, ${word === 'month' ? showMonth(p.start) : `${d(p.start)} to ${d(p.end)}`}`
+    title =
+      word === 'year'
+        ? `Yearly report, ${p.start.slice(0, 4)}`
+        : word === 'month'
+          ? `Monthly report, ${showMonth(p.start)}`
+          : `Week ${weekNumber(p)} report, ${d(p.start)} to ${d(p.end)}`
   const sections: ReportSection[] = []
   const total = herds.reduce((n, h) => n + h.total, 0)
 
@@ -93,11 +97,37 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
       },
     })
 
+  if (word === 'year') {
+    const months = Array.from({ length: 12 }, (_, i) => periodOf(addMonths(p.start, i), 'month')).filter((x) => x.start <= today)
+    sections.push({
+      title: 'Month by month',
+      table: {
+        head: ['Month', 'Matings', 'Farrowings', 'Born alive', 'Weaned', 'Sold', 'Died', 'Money in', 'Money out'],
+        rows: months.map((x) => {
+          const y = farmReport(farm, x)
+          return [showMonth(x.start).split(' ')[0], y.matings.length, y.farrowed.length, y.bornAlive, y.weanedPiglets, y.soldCount, y.diedCount, m(y.money.income), m(y.money.expenses)]
+        }),
+      },
+    })
+    const since = (what: string, dates: string[]) => {
+      const first = dates.filter(Boolean).sort()[0]
+      return !first ? `No ${what} recorded yet.` : first > p.start ? `${what[0].toUpperCase()}${what.slice(1)} recorded from ${showDate(first, p.end)}.` : ''
+    }
+    sections.push({
+      title: 'What these figures cover',
+      text: [
+        since('sales, deaths and moves of groups', farm.moves.map((x) => x.date)),
+        since('money', farm.transactions.map((x) => x.date)),
+        since('feed given', farm.feedRecords.map((x) => x.date)),
+        'Anything that was not entered in the app is not counted.',
+      ].filter(Boolean),
+    })
+  }
   if (word === 'month') {
     const weeks: { start: string; end: string }[] = []
     for (let start = p.start; start <= p.end; ) {
-      const sunday = addDays(start, (7 - new Date(`${start}T12:00:00`).getDay()) % 7),
-        end = sunday < p.end ? sunday : p.end
+      const saturday = periodOf(start, 'week').end,
+        end = saturday < p.end ? saturday : p.end
       weeks.push({ start, end })
       start = addDays(end, 1)
     }
@@ -107,13 +137,24 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
         head: ['Week', 'Matings', 'Farrowings', 'Born alive', 'Weaned', 'Sold', 'Died', 'Treatments'],
         rows: weeks.map((w) => {
           const x = farmReport(farm, { kind: 'week', ...w })
-          return [`${d(w.start)} to ${d(w.end)}`, x.matings.length, x.farrowed.length, x.bornAlive, x.weanedPiglets, x.soldCount, x.diedCount, x.health.length]
+          return [`${weekNumber(periodOf(w.start, 'week'))}: ${d(w.start)} to ${d(w.end)}`, x.matings.length, x.farrowed.length, x.bornAlive, x.weanedPiglets, x.soldCount, x.diedCount, x.health.length]
         }),
       },
     })
   }
 
-  sections.push({
+  if (word === 'year') {
+    const litters = [...new Set(r.farrowed.map((b) => b.sowId))].map((id) => {
+      const own = r.farrowed.filter((b) => b.sowId === id),
+        born = own.reduce((n, b) => n + (b.bornAlive ?? 0), 0)
+      return { row: [tagOf(farm, id), own.length, born, own.reduce((n, b) => n + (b.weanedCount ?? 0), 0) || '–'] as (string | number)[], born }
+    })
+    sections.push({
+      title: 'Each sow this year',
+      text: litters.length ? [`Born alive per litter: ${one(litter.bornAlive)}.`] : ['No farrowings recorded.'],
+      ...(litters.length && { table: { head: ['Sow', 'Litters', 'Born alive', 'Weaned'], rows: litters.sort((a, b) => b.born - a.born).map((x) => x.row) } }),
+    })
+  } else sections.push({
     title: 'Farrowings',
     text: r.farrowed.length ? [`Born alive per litter: ${one(litter.bornAlive)}.`] : ['None recorded.'],
     ...(r.farrowed.length && {
@@ -123,7 +164,7 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
       },
     }),
   })
-  if (r.matings.length)
+  if (r.matings.length && word !== 'year')
     sections.push({
       title: 'Matings',
       table: { head: ['Sow', 'Mated', 'Boar', 'Farrowing due'], rows: r.matings.map((b) => [tagOf(farm, b.sowId), d(b.matingDate), b.boarId || '–', d(b.expectedFarrowDate)]) },
@@ -140,7 +181,7 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
       }),
     })
 
-  sections.push({
+  if (word !== 'year') sections.push({
     title: 'Vet and health',
     text: r.health.length ? [] : ['No treatments or vaccinations recorded.'],
     ...(r.health.length && {
@@ -149,7 +190,7 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
   })
 
   const other = diary(farm, p).filter((l) => ['log', 'move', 'sow'].includes(l.from)).reverse()
-  if (other.length)
+  if (other.length && word !== 'year')
     sections.push({
       title: 'Activity log',
       table: { head: ['Date', 'Farm', 'What', 'Details', 'Who'], rows: other.map((l) => [d(l.date), siteName(farm, l.siteId) || '–', l.what, l.text, l.who || l.by || '–']) },
@@ -159,12 +200,12 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
   sections.push({
     title: 'Feed and money',
     stats: [
-      { label: 'feed given', value: kg(r.feedKg) },
+      { label: 'feed given', value: bags(r.feedKg) },
       { label: 'feed given, at cost', value: m(r.feedCost) },
       { label: 'money in', value: m(r.money.income) },
       { label: 'money out', value: m(r.money.expenses) },
     ],
-    text: low.length ? [`Running low: ${low.map((f) => `${f.name} (${kg(f.quantityKg)})`).join(', ')}.`] : [],
+    text: low.length ? [`Running low: ${low.map((f) => `${f.name} ${bags(f.quantityKg)}`).join(', ')}.`] : [],
   })
 
   const open = workFor(farm, asOf).unanswered
@@ -175,7 +216,7 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
     })
 
   // The report for a month goes out with the dates for the next two, so there is time to buy vaccines.
-  for (const month of word === 'month' ? [addMonths(p.start, 1), addMonths(p.start, 2)] : [addMonths(p.end, 0)]) {
+  for (const month of word !== 'week' ? [addMonths(p.end, 1), addMonths(p.end, 2)] : [addMonths(p.end, 0)]) {
     const notes = datesToNote(farm, month, asOf).filter((t) => t.date > p.end)
     sections.push({
       title: `Dates to note, ${showMonth(month)}`,
@@ -188,9 +229,35 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
 
 const hasRecords = (farm: FarmData, p: Period) => diary(farm, p).length > 0 || farmReport(farm, p).money.rows.length > 0
 
-/** Last month's report, ready to keep, or null when nothing was recorded in it. */
-export function monthlyReport(farm: FarmData, p: Period, today: string): Omit<SavedReport, 'id'> & { id: string } | null {
+export const KINDS_SAVED = { week: 'Weekly', month: 'Monthly', year: 'Yearly' } as const
+const MONEY = ['in minus out', 'money in', 'money out', 'feed given, at cost']
+const isMoney = (label: unknown) => MONEY.includes(String(label).toLowerCase())
+/** The same report for the farm manager, who runs the farm but does not see its money. */
+export function withoutMoney(doc: ReportDoc): ReportDoc {
+  return {
+    ...doc,
+    sections: doc.sections.map((s) => {
+      const keep = s.table?.head.map((h) => !isMoney(h)) ?? []
+      return {
+        ...s,
+        title: s.title === 'Feed and money' ? 'Feed' : s.title,
+        ...(s.stats && { stats: s.stats.filter((x) => !isMoney(x.label)) }),
+        ...(s.text && { text: s.text.filter((t) => !/^(No money|Money) recorded /.test(t)) }),
+        ...(s.table && { table: { head: s.table.head.filter((_, i) => keep[i]), rows: s.table.rows.filter((r) => !isMoney(r[0])).map((r) => r.filter((_, i) => keep[i])) } }),
+      }
+    }),
+  }
+}
+
+/** Before this the farm wrote its reports by hand, and the app does not hold everything they do. */
+const WRITES_FROM = '2026-12-20'
+/** The reports that should exist by today: last week's, last month's and last year's. The 2026 one is made from the farm's own monthly reports. */
+export const reportsDue = (today: string): Period[] =>
+  (['week', 'month', 'year'] as const).map((kind) => besidePeriod(periodOf(today, kind), -1)).filter((p) => p.end >= WRITES_FROM && !(p.kind === 'year' && p.start < '2027'))
+
+/** A finished period's report, ready to keep, or null when nothing was recorded in it. */
+export function reportFor(farm: FarmData, p: Period, today: string): Omit<SavedReport, 'id'> & { id: string } | null {
   if (!hasRecords(farm, p)) return null
   const doc = buildReport(farm, p, today)
-  return { id: reportId(p), kind: p.kind === 'month' ? 'Monthly' : 'Weekly', title: doc.title, date: p.end, savedOn: today, notes: '', doc }
+  return { id: reportId(p), kind: KINDS_SAVED[p.kind], title: doc.title, date: p.end, savedOn: today, notes: '', doc }
 }

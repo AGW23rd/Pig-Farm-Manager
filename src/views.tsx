@@ -6,7 +6,7 @@ import type { Change, Job } from './dialogs.tsx'
 import { PIG_STAGES } from './farm-data.ts'
 import type { FarmData } from './farm-data.ts'
 import { SiteFilter } from './farm-views.tsx'
-import { kg, money, one, percent, plural, statusLabel, tagOf, treated } from './format.ts'
+import { BAG_KG, bags, kg, money, one, percent, plural, statusLabel, tagOf, treated } from './format.ts'
 import {
   FEED_USED,
   activeHolds,
@@ -21,6 +21,7 @@ import {
   herdNow,
   lowFeed,
   moneyByMonth,
+  markDone,
   performance,
   siteName,
   sowScores,
@@ -42,6 +43,7 @@ export type ViewProps = {
 const newestFirst = <T extends { date: string }>(list: T[]) => [...list].sort((a, b) => b.date.localeCompare(a.date))
 
 function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; go: ViewProps['go']; change: Change }) {
+  const { me } = useAccess()
   return (
     <ul className="tasks">
       {tasks.map((t) => {
@@ -67,7 +69,7 @@ function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; 
               <button onClick={() => go({ kind: 'mating', sowId: t.sow?.id })}>Mated</button>
             ) : late >= 0 ? (
               <button
-                onClick={() => change((f) => ({ ...f, doneSteps: [...f.doneSteps, t.id] }), `${t.title}: done${t.sow ? ` for ${t.name}` : ''}.`)}
+                onClick={() => change((f) => markDone(f, t, today, me?.staffId ?? ''), `${t.title}: done${t.sow ? ` for ${t.name}` : ''}.`)}
               >
                 Done
               </button>
@@ -81,10 +83,10 @@ function TaskList({ tasks, today, go, change }: { tasks: Task[]; today: string; 
 
 export function Today({ farm, go, change, show, site, setSite }: ViewProps) {
   const today = todayIso(),
-    { director, me } = useAccess(),
+    { director, leads, me } = useAccess(),
     all = workFor(farm, today),
     here = <T extends Task>(list: T[]) =>
-      list.filter((t) => (!site || !t.siteId || t.siteId === site) && (director || !t.staffId || t.staffId === me?.staffId)),
+      list.filter((t) => (!site || !t.siteId || t.siteId === site) && (leads || !t.staffId || t.staffId === me?.staffId)),
     work = { late: here(all.late), today: here(all.today), soon: here(all.soon), unanswered: here(all.unanswered) },
     holds = activeHolds(farm, today),
     feed = lowFeed(farm, today),
@@ -138,7 +140,7 @@ export function Today({ farm, go, change, show, site, setSite }: ViewProps) {
                   <li key={i.id}>
                     <b>{i.name}</b>
                     <span>
-                      {kg(i.quantityKg)} left{days !== null && `, about ${plural(days, 'day')}`}
+                      {bags(i.quantityKg)} left{days !== null && `, about ${plural(days, 'day')}`}
                     </span>
                     <button onClick={() => go({ kind: 'delivery', id: i.id })}>Bought</button>
                   </li>
@@ -444,7 +446,7 @@ export function Feed({ farm, go }: ViewProps) {
         }
       >
         <Table
-          head={['Feed', 'In store', 'Lasts about', 'Supplier', ...(director ? ['Cost per kg'] : [])]}
+          head={['Feed', 'In store', 'Lasts about', 'Supplier', ...(director ? ['Price of a bag'] : [])]}
           empty="Add the feeds you use to see how long they will last."
           rows={farm.feedItems.map((i) => {
             const days = feedDaysLeft(farm, i, today)
@@ -453,10 +455,10 @@ export function Feed({ farm, go }: ViewProps) {
               onOpen: director ? () => go({ kind: 'feedItem', id: i.id }) : undefined,
               cells: [
                 i.name,
-                <span className={low.has(i.id) ? 'chip late' : ''}>{kg(i.quantityKg)}</span>,
+                <span className={low.has(i.id) ? 'chip late' : ''}>{bags(i.quantityKg)}</span>,
                 days === null ? 'Not enough records' : plural(days, 'day'),
                 i.supplier || '–',
-                ...(director ? [money(i.costPerKg, farm.currency)] : []),
+                ...(director ? [money(i.costPerKg * BAG_KG, farm.currency)] : []),
               ],
             }
           })}
@@ -473,7 +475,7 @@ export function Feed({ farm, go }: ViewProps) {
               cells: [
                 showDate(r.date),
                 farm.feedItems.find((i) => i.id === r.feedId)?.name ?? 'Removed feed',
-                kg(r.quantityKg),
+                bags(r.quantityKg),
                 r.group || '–',
                 ...(director ? [money(r.cost, farm.currency)] : []),
               ],

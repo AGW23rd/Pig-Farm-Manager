@@ -141,7 +141,7 @@ export type ReportDoc = { farm: string; title: string; start: string; end: strin
 /** Kept as it was written, so later corrections to records do not silently change an old report. */
 export type SavedReport = {
   id: string
-  kind: 'Monthly' | 'Weekly' | 'File'
+  kind: 'Weekly' | 'Monthly' | 'Yearly' | 'File'
   title: string
   date: string
   savedOn: string

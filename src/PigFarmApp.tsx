@@ -21,13 +21,13 @@ import { Settings, SowCardButton } from './Settings.tsx'
 import { saveBackup } from './backup.ts'
 import { JobDialog } from './dialogs.tsx'
 import type { Job } from './dialogs.tsx'
-import { addMonths, daysBetween, periodOf, showDate, todayIso } from './dates.ts'
+import { daysBetween, showDate, todayIso } from './dates.ts'
 import { exampleFarm } from './example.ts'
 import { createEmptyFarm, isEmptyFarm, loadFarm, storeFarm } from './farm-data.ts'
 import type { FarmData } from './farm-data.ts'
 import { Dates, Log, Reports } from './farm-views.tsx'
 import { bringIn } from './sync.ts'
-import { monthlyReport, reportId } from './report.ts'
+import { reportFor, reportId, reportsDue } from './report.ts'
 import { workFor } from './rules.ts'
 import { canAlert, isApple, isInstalled, useSharedFarm } from './shared.ts'
 import { Feed, Health, Herd, Money, Sows, Today } from './views.tsx'
@@ -64,6 +64,7 @@ export default function PigFarmApp() {
   const inStep = cloud.mode === 'shared',
     farm = inStep ? cloud.farm : mine,
     director = !inStep || cloud.me?.role === 'Director',
+    leads = director || cloud.me?.role === 'Manager',
     share = cloud.change
 
   const change = useCallback(
@@ -101,23 +102,21 @@ export default function PigFarmApp() {
   }
 
   const today = todayIso(),
-    access = useMemo(() => ({ shared: inStep, director, me: cloud.me }), [inStep, director, cloud.me]),
+    access = useMemo(() => ({ shared: inStep, director, leads, me: cloud.me }), [inStep, director, leads, cloud.me]),
     empty = isEmptyFarm(farm),
     looking = farm.sites.some((s) => s.id === (site ?? cloud.me?.siteId)) ? (site ?? cloud.me?.siteId ?? '') : '',
     props = { farm, go: setJob, change, show, site: looking, setSite },
-    sections = SECTIONS.filter((s) => director || (s.id !== 'money' && s.id !== 'reports')),
+    sections = SECTIONS.filter((s) => s.id === 'money' ? director : s.id === 'reports' ? leads : true),
     View = { today: Today, log: Log, dates: Dates, sows: Sows, herd: Herd, health: Health, feed: Feed, money: Money, reports: Reports, team: Team }[
       sections.some((s) => s.id === section) ? section : 'today'
     ]
 
-  // The server writes last month's report on the first of the month. If it could not, a director's phone does it here.
+  // The server writes each report in the night after a week, month or year ends. If it could not, a director's phone does it here.
   const settled = inStep ? cloud.synced && !cloud.offline : cloud.mode === 'local' && !farm.isExample
   useEffect(() => {
     if (!settled || !director) return
-    const month = periodOf(addMonths(today, -1), 'month'),
-      id = reportId(month)
-    if (farm.reports.some((r) => r.id === id) || farm.doneSteps.includes(`report:${id}`)) return
-    const report = monthlyReport(farm, month, today)
+    const missing = reportsDue(today).filter((p) => !farm.reports.some((r) => r.id === reportId(p)) && !farm.doneSteps.includes(`report:${reportId(p)}`)),
+      report = missing.map((p) => reportFor(farm, p, today)).find((r) => r !== null)
     // The report has to reach the shared farm, which is outside React.
     // oxlint-disable-next-line react/set-state-in-effect
     if (report) change((f) => ({ ...f, reports: [report, ...f.reports] }), `${report.title} is ready under Reports.`)

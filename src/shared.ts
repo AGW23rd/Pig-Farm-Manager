@@ -5,8 +5,9 @@ import type { FarmData } from './farm-data.ts'
 import { applyOps, applyRows, diffFarm } from './sync.ts'
 import type { Op, Row } from './sync.ts'
 
-export type Me = { id: string; name: string; role: 'Director' | 'Worker'; siteId: string; staffId: string }
-type Saved = { token: string; me: Me; base: FarmData; rev: number; ops: Op[] }
+export type Me = { id: string; name: string; role: 'Director' | 'Manager' | 'Worker'; siteId: string; staffId: string }
+type Saved = { token: string; me: Me; base: FarmData; rev: number; ops: Op[]; as?: Me['role'] }
+const readAs = (s: Saved) => s.as ?? (s.me.role === 'Manager' ? 'Worker' : s.me.role)
 
 /* ---------- storage on the phone ---------- */
 
@@ -116,7 +117,14 @@ export function useSharedFarm(hasLocalFarm: boolean, tell: (text: string) => voi
         // Changes made while waiting for the answer are still in the list, so start from what is there now.
         const now = live.current
         if (!now) return
-        live.current = { ...now, me: said.me, base: applyRows(now.base, said.rows), rev: said.rev, ops: now.ops.filter((o) => !sent.has(o.id)) }
+        // What a person may see depends on their role, so a new role means reading the farm again from the start.
+        if (said.me.role !== readAs(now)) {
+          live.current = { ...now, me: said.me, as: said.me.role, base: createEmptyFarm(), rev: 0, ops: now.ops.filter((o) => !sent.has(o.id)) }
+          await keep()
+          again.current = true
+          continue
+        }
+        live.current = { ...now, me: said.me, as: said.me.role, base: applyRows(now.base, said.rows), rev: said.rev, ops: now.ops.filter((o) => !sent.has(o.id)) }
         await keep()
         show({ offline: false, synced: !said.more })
         if (said.refused.length) told.current(`Not saved: ${[...new Set(said.refused.map((r) => r.why))].join(' ')}`)
@@ -193,7 +201,7 @@ export function useSharedFarm(hasLocalFarm: boolean, tell: (text: string) => voi
     async (code: string, name: string) => {
       const said = await api<{ token: string; me: Me }>('POST', 'join', { code, name })
       token = said.token
-      live.current = { token, me: said.me, base: createEmptyFarm(), rev: 0, ops: [] }
+      live.current = { token, me: said.me, as: said.me.role, base: createEmptyFarm(), rev: 0, ops: [] }
       await keep()
       show()
       await sync()
