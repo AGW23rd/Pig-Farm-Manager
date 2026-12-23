@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { InstallHelp } from './Join.tsx'
 import { useAccess } from './access.ts'
+import { VERSION } from './update.ts'
 import { bringIn } from './sync.ts'
 import { showDate, todayIso } from './dates.ts'
 import { createEmptyFarm, isEmptyFarm, newId, readFarm } from './farm-data.ts'
@@ -334,6 +335,7 @@ export function Settings({
           </footer>
         </Dialog>
       )}
+      <p className="lead">App version: {VERSION}</p>
       {leaving && (
         <Dialog title="Sign out this phone?" onClose={() => setLeaving(false)}>
           <p className="lead">
