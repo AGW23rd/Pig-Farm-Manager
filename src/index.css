@@ -170,10 +170,10 @@ textarea {
 }
 nav {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 0 4px;
   padding: 0 max(8px, calc(50vw - 608px));
   background: var(--green);
-  overflow-x: auto;
 }
 nav button {
   flex: none;
@@ -1007,4 +1007,16 @@ textarea {
 }
 .report > header .logo {
   margin-bottom: 14px;
+}
+
+.quote {
+  margin: 0;
+  padding: 14px 20px;
+  border-left: 5px solid #a6cd39;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--green);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
 }

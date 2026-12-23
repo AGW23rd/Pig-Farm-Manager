@@ -7,6 +7,7 @@ import { workFor } from '../src/rules.ts'
 import type { Task } from '../src/rules.ts'
 import { applyRows } from '../src/sync.ts'
 import type { Row } from '../src/sync.ts'
+import { quoteFor } from '../src/quotes.ts'
 import { notify, prepareDb, vapidKeys, writeOps } from './api.ts'
 import type { Db, Env } from './api.ts'
 
@@ -27,6 +28,7 @@ export function messageFor(farm: FarmData, today: string, who: { role: string; s
   if (!jobs.length) return null
   const lines = jobs.slice(0, 5).map((t, i) => `${t.sow ? `${t.sow.stage} ${t.name}` : t.name}: ${t.title}${i >= dueCount ? ' (late)' : ''}`)
   if (jobs.length > 5) lines.push(`and ${jobs.length - 5} more`)
+  lines.push('', quoteFor(today, farm.quotes))
   return { title: `${jobs.length} farm ${jobs.length === 1 ? 'job' : 'jobs'} today`, body: lines.join('\n') }
 }
 

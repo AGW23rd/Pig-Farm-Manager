@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAccess } from './access.ts'
+import { quoteFor } from './quotes.ts'
 import { daysBetween, periodOf, showDate, showMonth, todayIso } from './dates.ts'
 import type { Change, Job } from './dialogs.tsx'
 import { PIG_STAGES } from './farm-data.ts'
@@ -98,6 +99,7 @@ export function Today({ farm, go, change, show, site, setSite }: ViewProps) {
   )
   return (
     <>
+    <p className="quote">{quoteFor(today, farm.quotes)}</p>
     <SiteFilter farm={farm} site={site} setSite={setSite} />
     <div className="columns">
       <div>

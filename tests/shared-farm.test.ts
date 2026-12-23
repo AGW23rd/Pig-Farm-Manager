@@ -4,10 +4,11 @@ import { handleApi } from '../server/api.ts'
 import type { Env, Me } from '../server/api.ts'
 import { daily, farmClock } from '../server/daily.ts'
 import { b64, encrypt, unb64 } from '../server/push.ts'
-import { createEmptyFarm } from '../src/farm-data.ts'
+import { createEmptyFarm, readFarm } from '../src/farm-data.ts'
 import type { FarmData, FeedItem } from '../src/farm-data.ts'
 import { applyOps, applyRows, bringIn, diffFarm } from '../src/sync.ts'
 import type { Op, Row } from '../src/sync.ts'
+import { QUOTES, quoteFor } from '../src/quotes.ts'
 import { testDb } from './d1.ts'
 import { cycle, farm, pig } from './helpers.ts'
 
@@ -295,8 +296,8 @@ test('each phone is told once each morning, about its own farm', async () => {
   await daily(env, new Date('2026-12-22T05:05:00Z'))
   assert.equal(sent.length, 2)
   const of = async (h: string) => read(sent.find((s) => s.to.includes(`${h}.push`))!.body)
-  assert.deepEqual(await of('a'), { title: '2 farm jobs today', body: 'Sow 101: Farrowing due\nSouth: Weigh growers' })
-  assert.deepEqual(await of('s'), { title: '1 farm job today', body: 'South: Weigh growers' })
+  assert.deepEqual(await of('a'), { title: '2 farm jobs today', body: `Sow 101: Farrowing due\nSouth: Weigh growers\n\n${quoteFor('2026-12-22')}` })
+  assert.deepEqual(await of('s'), { title: '1 farm job today', body: `South: Weigh growers\n\n${quoteFor('2026-12-22')}` })
 
   answer = 410 // the app was removed from the phones
   await daily(env, new Date('2026-12-23T04:05:00Z'))
@@ -327,4 +328,35 @@ test('last month’s report is written once, and stays deleted if a director del
   await daily(env, new Date('2026-12-01T03:05:00Z'))
   await a.sync()
   assert.equal(a.farm.reports.length, 0)
+})
+test('a file from another import adds to the same sows instead of repeating them', () => {
+  const now = farm({ farmName: 'Ours', pigs: [pig('101', { pen: 'B2' })], breeding: [cycle('101', { id: 'mine', matingDate: '2026-08-12' })] })
+  const file = farm({
+    farmName: 'Other',
+    recordsOnly: true,
+    pigs: [pig('101', { id: 'x' }), pig('102')],
+    breeding: [cycle('x', { id: 'theirs', matingDate: '2026-08-12', farrowingDate: '2026-12-05', bornAlive: 14 }), cycle('x', { id: 'new', matingDate: '2027-01-10' })],
+    health: [{ id: 'h', pigId: 'x', group: '', date: '2026-12-01', type: 'Vaccination', treatment: 'LG', dose: '', withdrawalDays: 0, cost: 0, notes: '' }],
+    doneSteps: ['theirs:vacc2', 'report:month-2026-11-01'],
+  })
+  const out = bringIn(now, file),
+    sow = now.pigs[0].id
+  assert.deepEqual(out.pigs.map((p) => p.tag), ['101', '102'])
+  assert.equal(out.pigs[0].pen, 'B2')
+  assert.deepEqual(out.breeding.map((b) => [b.id, b.sowId, b.bornAlive]), [['mine', sow, 14], ['new', sow, null]])
+  assert.equal(out.health[0].pigId, sow)
+  assert.deepEqual(out.doneSteps, ['mine:vacc2', 'report:month-2026-11-01'])
+  assert.equal(out.farmName, 'Ours')
+  assert.deepEqual(bringIn(out, file), out)
+})
+test('there is a new quote each day, and the directors’ own take their turn', () => {
+  assert.equal(new Set(QUOTES).size, QUOTES.length)
+  assert.notEqual(quoteFor('2026-12-23'), quoteFor('2026-12-24'))
+  const seen = new Set(Array.from({ length: QUOTES.length + 1 }, (_, i) => quoteFor(new Date(Date.UTC(2026, 11, 1 + i)).toISOString().slice(0, 10), ['Our own'])))
+  assert.equal(seen.size, QUOTES.length + 1)
+})
+test('a file that only adds records is known by its wrapping', () => {
+  const file = readFarm({ addRecords: { pigs: [], logs: [] } })
+  assert.equal(file.recordsOnly, true)
+  assert.throws(() => readFarm({ addRecords: { logs: [] } }), /not a farm backup/)
 })

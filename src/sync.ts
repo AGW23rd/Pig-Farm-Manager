@@ -3,7 +3,7 @@ import { RECORD_LISTS } from './farm-data.ts'
 import type { FarmData, FeedItem, RecordList } from './farm-data.ts'
 import { newId } from './farm-data.ts'
 
-const SETTINGS = ['farmName', 'currency', 'protocol', 'notifyHour'] as const
+const SETTINGS = ['farmName', 'currency', 'protocol', 'notifyHour', 'quotes'] as const
 type Setting = (typeof SETTINGS)[number]
 export const KINDS = [...RECORD_LISTS, 'doneSteps', 'settings'] as const
 export type Kind = (typeof KINDS)[number]
@@ -102,5 +102,50 @@ export const applyRows = (farm: FarmData, rows: Row[]) =>
     }),
   )
 
-/** Adds what a backup holds to the farm, and removes nothing. */
-export const bringIn = (farm: FarmData, from: FarmData) => applyOps(farm, diffFarm(farm, from).filter((o) => !o.gone))
+/**
+ * The same sow can have another id in another file. Match her by tag, and her litters by date, so a file adds to what is
+ * here instead of repeating it. Her card as it is on the farm now is kept.
+ */
+export function matchUp(farm: FarmData, from: FarmData): FarmData {
+  const here = new Map(farm.pigs.map((p) => [`${p.stage}:${p.tag}`, p])),
+    known = new Set(farm.pigs.map((p) => p.id)),
+    pig = new Map<string, string>()
+  for (const p of from.pigs) {
+    const twin = known.has(p.id) ? undefined : here.get(`${p.stage}:${p.tag}`)
+    if (twin) pig.set(p.id, twin.id)
+  }
+  if (!pig.size) return from
+  const sameSow = <T extends { pigId: string }>(list: T[]) => list.map((r) => (pig.has(r.pigId) ? { ...r, pigId: pig.get(r.pigId)! } : r))
+  const when = (r: FarmData['breeding'][number]) => `${r.sowId}:${r.matingDate || r.farrowingDate || r.weaningDate}`
+  const cycles = new Map(farm.breeding.map((r) => [when(r), r.id])),
+    cycle = new Map<string, string>()
+  const breeding = from.breeding.map((r) => {
+    if (!pig.has(r.sowId)) return r
+    const moved = { ...r, sowId: pig.get(r.sowId)! },
+      id = cycles.get(when(moved)) ?? r.id
+    cycle.set(r.id, id)
+    return { ...moved, id }
+  })
+  return {
+    ...from,
+    pigs: from.pigs.filter((p) => !pig.has(p.id)),
+    breeding,
+    health: sameSow(from.health),
+    weights: sameSow(from.weights),
+    transactions: sameSow(from.transactions),
+    doneSteps: from.doneSteps.map((s) => {
+      const at = s.indexOf(':'),
+        id = cycle.get(s.slice(0, at))
+      return id ? id + s.slice(at) : s
+    }),
+  }
+}
+
+/** Adds what a file holds to the farm, and removes nothing. */
+export function bringIn(farm: FarmData, file: FarmData) {
+  const from = matchUp(farm, file)
+  return applyOps(
+    farm,
+    diffFarm(farm, from).filter((o) => !o.gone && !(file.recordsOnly && o.kind === 'settings')),
+  )
+}

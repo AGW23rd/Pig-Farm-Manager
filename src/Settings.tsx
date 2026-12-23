@@ -131,6 +131,7 @@ export function Settings({
       setProblem(e instanceof SyntaxError ? 'This is not a farm backup.' : (e as Error).message)
     }
   }
+  const adds = shared || restore?.recordsOnly
   return (
     <div className="columns">
       <div>
@@ -218,6 +219,22 @@ export function Settings({
             />
           </Form>
         </Panel>
+        <Panel title="Quote of the day" note="Shown on Today, and with the morning notification">
+          <form
+            key={farm.quotes.join()}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const lines = String(new FormData(e.currentTarget).get('quotes')).split('\n')
+              change((f) => ({ ...f, quotes: lines.map((l) => l.trim().slice(0, 200)).filter(Boolean).slice(0, 100) }), 'Quotes saved.')
+            }}
+          >
+            <label className="notes">
+              <span>Your own, one on each line. They take turns with the app’s.</span>
+              <textarea name="quotes" rows={4} defaultValue={farm.quotes.join('\n')} />
+            </label>
+            <button>Save quotes</button>
+          </form>
+        </Panel>
         <Panel title="Places" note="One business, more than one farm">
           <Form
             key={JSON.stringify(farm.sites)}
@@ -302,17 +319,17 @@ export function Settings({
           <p className="lead">
             {restore.farmName}: {plural(restore.pigs.length, 'animal')}, {plural(restore.breeding.length, 'breeding record')},{' '}
             {plural(restore.transactions.length, 'money entry', 'money entries')}
-            {restore.lastBackup && `, saved ${showDate(restore.lastBackup)}`}. {shared ? 'Its records are added to the shared farm for everyone. Nothing already there is removed.' : 'It replaces what is in the app now.'}
+            {restore.lastBackup && `, saved ${showDate(restore.lastBackup)}`}. {adds ? 'Its records are added to the farm. Nothing already there is removed, and sows already there are not repeated.' : 'It replaces what is in the app now.'}
           </p>
           <footer>
             <button
               className="main"
               onClick={() => {
-                change((f) => (shared ? bringIn(f, restore) : restore), 'Backup opened.')
+                change((f) => (adds ? bringIn(f, restore) : restore), adds ? 'Records added.' : 'Backup opened.')
                 setRestore(null)
               }}
             >
-              {shared ? 'Add to the shared farm' : 'Replace my records'}
+              {adds ? `Add to the ${shared ? 'shared ' : ''}farm` : 'Replace my records'}
             </button>
           </footer>
         </Dialog>
