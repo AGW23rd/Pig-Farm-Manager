@@ -1008,3 +1008,15 @@ textarea {
 .report > header .logo {
   margin-bottom: 14px;
 }
+
+.quote {
+  margin: 0;
+  padding: 14px 20px;
+  border-left: 5px solid #a6cd39;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--green);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}

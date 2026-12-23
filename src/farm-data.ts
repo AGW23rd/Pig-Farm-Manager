@@ -174,6 +174,10 @@ export type FarmData = {
   reports: SavedReport[]
   /** Hour of the day, farm time, when phones are told about the day's work. */
   notifyHour: number
+  /** The directors' own lines, shown in turn with the app's. */
+  quotes: string[]
+  /** Set in a file that only adds records, so it leaves names and settings alone. */
+  recordsOnly?: boolean
   protocol: Protocol
   /** Protocol steps ticked off, as `${breedingRecordId}:${stepId}`. */
   doneSteps: string[]
@@ -235,6 +239,7 @@ export function createEmptyFarm(): FarmData {
     moves: [],
     reports: [],
     notifyHour: 6,
+    quotes: [],
     protocol: structuredClone(DEFAULT_PROTOCOL),
     doneSteps: [],
   }
@@ -244,6 +249,9 @@ export const isEmptyFarm = (farm: FarmData) => LISTS.every((key) => key === 'sit
 
 /** Turns saved or restored JSON into a farm. Throws, with a reason, rather than dropping records. */
 export function readFarm(value: unknown): FarmData {
+  // A file that only adds records is wrapped, so versions that cannot match sows refuse it instead of repeating them.
+  const inside = (value as { addRecords?: unknown } | null)?.addRecords
+  if (inside) return { ...readFarm(inside), recordsOnly: true }
   if (!value || typeof value !== 'object' || !Array.isArray((value as FarmData).pigs))
     throw new Error('This is not a farm backup.')
   const saved = value as Partial<FarmData>
@@ -255,6 +263,7 @@ export function readFarm(value: unknown): FarmData {
       throw new Error(`The backup is damaged: a record in "${key}" has no id.`)
   }
   const farm = { ...createEmptyFarm(), ...saved }
+  if (!Array.isArray(farm.quotes)) farm.quotes = []
   // Version 1 kept the date of a sale or death in the note.
   farm.pigs = farm.pigs.map((pig) =>
     pig.status !== 'Active' && !pig.statusDate && isIsoDate(pig.statusNote)
