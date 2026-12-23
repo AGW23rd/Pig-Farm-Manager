@@ -6,6 +6,8 @@ import { daily, farmClock } from '../server/daily.ts'
 import { b64, encrypt, unb64 } from '../server/push.ts'
 import { createEmptyFarm, readFarm } from '../src/farm-data.ts'
 import type { FarmData, FeedItem } from '../src/farm-data.ts'
+import { periodOf } from '../src/dates.ts'
+import { reportFor } from '../src/report.ts'
 import { applyOps, applyRows, bringIn, diffFarm } from '../src/sync.ts'
 import type { Op, Row } from '../src/sync.ts'
 import { QUOTES, quoteFor } from '../src/quotes.ts'
@@ -187,6 +189,68 @@ test('a worker cannot see money, reports or prices, or change them', async () =>
   assert.deepEqual([a.farm.feedItems[0].name, a.farm.feedItems[0].quantityKg], ['Meal', 490])
   for (const [m, p] of [['GET', 'people'], ['PUT', 'files/x/0'], ['GET', 'files/x/0']]) assert.equal((await call(env, m, p, w.token, m === 'GET' ? undefined : 'x')).status, 403)
 })
+test('the farm manager runs the reports and never receives money', async () => {
+  const env = newEnv(),
+    a = await director(env),
+    m = await invited(env, a, { name: 'Max', role: 'Manager' }),
+    id = 'month-2026-11-01'
+  a.change((f) => ({
+    ...f,
+    pigs: [pig('101')],
+    breeding: [cycle('101', { matingDate: '2026-07-20', farrowingDate: '2026-11-12', bornAlive: 11, status: 'Farrowed' })],
+    transactions: [{ id: 't', date: '2026-11-05', direction: 'Income', category: 'Porker sale', amount: 98765, reference: '', pigId: '', notes: '' }],
+    feedItems: [feed({ costPerKg: 7.31 })],
+    reports: [{ id: 'old', kind: 'File', title: 'October 98765', date: '2026-10-31', savedOn: '2026-11-01', notes: '', file: { name: 'o.pdf', type: '', size: 3, parts: 1 } }],
+  }))
+  await a.sync()
+  await m.sync()
+  const save = (f: FarmData): FarmData => ({ ...f, reports: [{ ...reportFor(f, periodOf('2026-11-01', 'month'), '2026-12-22')!, notes: 'Good month' }, ...f.reports.filter((r) => r.id !== id)] })
+  m.change(save)
+  await m.sync()
+  await a.sync()
+  const full = () => JSON.stringify(a.farm.reports.find((r) => r.id === id)),
+    clean = () => {
+      const all = JSON.stringify(m.base).replace(/\u00a0/g, ' ')
+      assert.ok(!/98.?765|7\.31|"money in"|Money in|Money out|in minus out|at cost/i.test(all))
+    }
+  // The manager's phone has no money, yet the directors' copy is complete.
+  assert.match(full(), /98.?765/)
+  assert.match(full(), /Good month/)
+  clean()
+  assert.match(JSON.stringify(m.farm.reports), /11 piglets born alive/)
+  // Notes alone leave the figures as they were.
+  a.change((f) => ({ ...f, transactions: [] }))
+  await a.sync()
+  m.change((f) => ({ ...f, reports: f.reports.map((r) => ({ ...r, notes: 'Second note' })) }))
+  await m.sync()
+  await a.sync()
+  assert.match(full(), /98.?765/)
+  assert.match(full(), /Second note/)
+  clean()
+  // Not their files, not the money, not the staff list, not a director's report.
+  m.change((f) => ({ ...f, reports: [], farmName: 'Mine', transactions: [{ id: 'x', date: '2026-12-01', direction: 'Income', category: 'Other', amount: 1, reference: '', pigId: '', notes: '' }] }))
+  await m.sync()
+  assert.equal(m.refused.length, 2)
+  await a.sync()
+  assert.equal(a.farm.transactions.length, 0)
+  assert.ok(a.farm.reports.some((r) => r.id === 'old'))
+  await call(env, 'PUT', 'files/old/0', a.token, 'QUJD')
+  assert.equal((await call(env, 'GET', 'files/old/0', m.token)).status, 403)
+  assert.equal((await call(env, 'PUT', 'files/old/0', m.token, 'x')).status, 403)
+  assert.equal((await call(env, 'GET', 'people', m.token)).status, 403)
+})
+test('a director can make a worker the farm manager without a new code', async () => {
+  const env = newEnv(),
+    a = await director(env),
+    w = await invited(env, a, { name: 'Max', role: 'Worker' }),
+    { people } = (await call<{ people: { id: string; name: string }[] }>(env, 'GET', 'people', a.token)).body,
+    idOf = (n: string) => people.find((p) => p.name === n)!.id
+  assert.equal((await call(env, 'POST', `people/${idOf('Max')}/role`, a.token, { role: 'Boss' })).status, 400)
+  assert.equal((await call(env, 'POST', `people/${idOf('Max')}/role`, w.token, { role: 'Director' })).status, 403)
+  assert.equal((await call(env, 'POST', `people/${idOf('Dee')}/role`, a.token, { role: 'Worker' })).status, 400)
+  assert.equal((await call(env, 'POST', `people/${idOf('Max')}/role`, a.token, { role: 'Manager' })).status, 200)
+  assert.equal((await call<{ me: Me }>(env, 'POST', 'sync', w.token, { since: 0, ops: [] })).body.me.role, 'Manager')
+})
 test('a worker can delete their own entry but not someone else’s', async () => {
   const env = newEnv(),
     a = await director(env),
@@ -324,12 +388,12 @@ test('finished reports are written once each, announced to directors, and stay d
   for (const h of ['00', '01', '02', '03', '04', '05']) await daily(env, new Date(`2027-01-03T${h}:05:00Z`))
   await a.sync()
   const titles = a.farm.reports.map((r) => r.title).sort()
-  assert.deepEqual(titles, ['Monthly report, December 2026', 'Week 192 report, Sun 27 Dec 2026 to Sat 2 Jan', 'Yearly report, 2026'])
+  assert.deepEqual(titles, ['Monthly report, December 2026', 'Week 192 report, Sun 27 Dec 2026 to Sat 2 Jan'])
   assert.match(a.farm.reports.find((r) => r.kind === 'Monthly')!.doc!.sections[0].text![0], /1 sow farrowed, with 11 piglets born alive and 1 stillborn/)
   assert.equal(sent.length, 1)
   const said = await read(sent[0])
   assert.equal(said.title, 'New farm report')
-  assert.equal(said.body.match(/Ready to read/g)!.length, 3)
+  assert.equal(said.body.match(/Ready to read/g)!.length, 2)
   a.change((f) => ({ ...f, reports: [] }))
   await a.sync()
   await daily(env, new Date('2027-01-03T06:05:00Z'))

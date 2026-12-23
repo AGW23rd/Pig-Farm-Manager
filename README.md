@@ -11,7 +11,7 @@
 ## What it does
 
 - **Installs on Android and iPhone** from a link, without an app store, and opens without a signal.
-- **Shared:** directors and workers see the same records. Changes made without a signal are sent later.
+- **Shared:** everyone sees the same records. Changes made without a signal are sent later.
 - **Morning notifications:** each phone is told what has to be done that day.
 - **Today and Dates:** farrowings, vaccinations, weanings, heat checks, and any date you add.
 - **Log:** a diary of both farms, with who did it.
@@ -20,7 +20,7 @@
 - **Reports:** weekly (Sunday to Saturday), monthly and yearly reports write and store themselves. Save any report as Word, Excel or PDF, and keep older files beside it.
 - **Medicine withdrawal, feed and money**, as before.
 
-Directors see everything. Workers record and see farm work, but not money, prices or reports. The server enforces this, not only the screens.
+Directors see everything. The farm manager sees everything except money: reports reach that phone with the money taken out. Farm assistants record and see farm work, but not money, prices or reports. The server enforces this, not only the screens.
 
 <img src="screenshots/phone.png" width="300" alt="The Today page on a phone">
 

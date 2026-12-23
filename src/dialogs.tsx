@@ -4,7 +4,7 @@ import { LogForm, MoveForm, ReminderForm, SitePick, StaffForm } from './farm-dia
 import { addDays, daysBetween, showDate, todayIso } from './dates.ts'
 import { BREEDING_STATUSES, PIG_STAGES, newId, normalTag } from './farm-data.ts'
 import type { BreedingRecord, BreedingStatus, FarmData, FarmTransaction, HealthRecord, Pig, PigStage } from './farm-data.ts'
-import { kg, money, numberOrNull, one, percent, plural, statusLabel } from './format.ts'
+import { BAG_KG, bags, kg, money, numberOrNull, one, percent, plural, statusLabel } from './format.ts'
 import type { Values } from './format.ts'
 import { activeHolds, activeSows, breedingSite, cyclesOf, herdBySite, isNursing, isWaiting, performance, receiveFeed, siteOf, sowScores, yearBasis } from './rules.ts'
 import { Day, Dialog, Empty, Form, Num, Pick, Stat, Table, Text } from './ui.tsx'
@@ -443,9 +443,9 @@ export function JobDialog({ farm, job, go, change }: Props) {
                 feedItems: replace(f.feedItems, {
                   id: i?.id ?? newId(),
                   name: v.name,
-                  quantityKg: Number(v.quantityKg) || 0,
-                  reorderAtKg: Number(v.reorderAtKg) || 0,
-                  costPerKg: Number(v.costPerKg) || 0,
+                  quantityKg: (Number(v.inStore) || 0) * BAG_KG,
+                  reorderAtKg: (Number(v.warnAt) || 0) * BAG_KG,
+                  costPerKg: (Number(v.bagCost) || 0) / BAG_KG,
                   supplier: v.supplier,
                   siteId: v.siteId,
                 }),
@@ -455,12 +455,12 @@ export function JobDialog({ farm, job, go, change }: Props) {
           }
         >
           <Text label="Name" name="name" value={i?.name} required wide />
-          <Num label="In store now (kg)" name="quantityKg" value={i && Math.round(i.quantityKg * 10) / 10} step="any" />
-          <Num label="Warn me at (kg)" name="reorderAtKg" value={i?.reorderAtKg} step="any" />
+          <Num label={`In store now (bags of ${BAG_KG} kg)`} name="inStore" value={i && Math.round((i.quantityKg / BAG_KG) * 100) / 100} step="any" />
+          <Num label="Warn me at (bags)" name="warnAt" value={i && Math.round((i.reorderAtKg / BAG_KG) * 100) / 100} step="any" />
           <Num
-            label={`Cost per kg (${farm.currency})`}
-            name="costPerKg"
-            value={i && Math.round(i.costPerKg * 100) / 100}
+            label={`Price of a bag (${farm.currency})`}
+            name="bagCost"
+            value={i && Math.round(i.costPerKg * BAG_KG * 100) / 100}
             step="any"
           />
           <Text label="Supplier" name="supplier" value={i?.supplier} />
@@ -501,8 +501,9 @@ function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean;
     <Form
       onSave={(v) => {
         const item = farm.feedItems.find((i) => i.id === v.feedId)!,
-          amount = Number(v.kg),
+          amount = Math.round(((Number(v.bags) || 0) * BAG_KG + (Number(v.kg) || 0)) * 100) / 100,
           cost = Number(v.cost) || 0
+        if (!(amount > 0)) return setProblem('Type how many bags, or how many kilograms.')
         if (bought)
           return save(
             (f) => ({
@@ -518,17 +519,17 @@ function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean;
                       amount: cost,
                       reference: item.name,
                       pigId: '',
-                      notes: kg(amount),
+                      notes: bags(amount),
                     },
                     ...f.transactions,
                   ]
                 : f.transactions,
             }),
-            `${kg(amount)} of ${item.name} added.`,
+            `${bags(amount)} of ${item.name} added.`,
           )
         if (amount > item.quantityKg + 0.001)
           return setProblem(
-            `Only ${kg(item.quantityKg)} of ${item.name} is in store. If more was delivered, record the feed bought first.`,
+            `Only ${bags(item.quantityKg)} of ${item.name} is in store. If more was delivered, record the feed bought first.`,
           )
         save(
           (f) => ({
@@ -547,7 +548,7 @@ function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean;
               ...f.feedRecords,
             ],
           }),
-          `${kg(amount)} of ${item.name} taken from store.`,
+          `${bags(amount)} of ${item.name} taken from store.`,
         )
       }}
     >
@@ -561,9 +562,10 @@ function FeedForm({ farm, bought, id, save }: { farm: FarmData; bought: boolean;
         name="feedId"
         value={id}
         wide
-        options={farm.feedItems.map((i) => ({ value: i.id, label: `${i.name} (${kg(i.quantityKg)} in store)` }))}
+        options={farm.feedItems.map((i) => ({ value: i.id, label: `${i.name} (${bags(i.quantityKg)} in store)` }))}
       />
-      <Num label="Amount (kg)" name="kg" step="any" min={0.1} required />
+      <Num label={`Bags of ${BAG_KG} kg`} name="bags" step="any" />
+      <Num label="And loose kg" name="kg" step="any" hint="Leave empty for full bags" />
       <Day label="Date" name="date" value={today} max={today} required />
       {bought && !director ? null : bought ? (
         <Num label={`Total paid (${farm.currency})`} name="cost" step={0.01} hint="Also added to Money" />

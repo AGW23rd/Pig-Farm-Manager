@@ -138,7 +138,8 @@ test('reports are due when their week, month or year has ended, from the day the
   const due = (day: string) => reportsDue(day).map((p) => `${p.kind} ${p.start}`)
   assert.deepEqual(due('2026-12-26'), [])
   assert.deepEqual(due('2026-12-27'), ['week 2026-12-20'])
-  assert.deepEqual(due('2027-01-01'), ['week 2026-12-20', 'month 2026-12-01', 'year 2026-01-01'])
+  assert.deepEqual(due('2027-01-01'), ['week 2026-12-20', 'month 2026-12-01'])
+  assert.deepEqual(due('2028-01-01').at(-1), 'year 2027-01-01')
 })
 test('the yearly report adds up its months and says what it covers', () => {
   const f = farm({

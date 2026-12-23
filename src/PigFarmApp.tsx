@@ -64,6 +64,7 @@ export default function PigFarmApp() {
   const inStep = cloud.mode === 'shared',
     farm = inStep ? cloud.farm : mine,
     director = !inStep || cloud.me?.role === 'Director',
+    leads = director || cloud.me?.role === 'Manager',
     share = cloud.change
 
   const change = useCallback(
@@ -101,11 +102,11 @@ export default function PigFarmApp() {
   }
 
   const today = todayIso(),
-    access = useMemo(() => ({ shared: inStep, director, me: cloud.me }), [inStep, director, cloud.me]),
+    access = useMemo(() => ({ shared: inStep, director, leads, me: cloud.me }), [inStep, director, leads, cloud.me]),
     empty = isEmptyFarm(farm),
     looking = farm.sites.some((s) => s.id === (site ?? cloud.me?.siteId)) ? (site ?? cloud.me?.siteId ?? '') : '',
     props = { farm, go: setJob, change, show, site: looking, setSite },
-    sections = SECTIONS.filter((s) => director || (s.id !== 'money' && s.id !== 'reports')),
+    sections = SECTIONS.filter((s) => s.id === 'money' ? director : s.id === 'reports' ? leads : true),
     View = { today: Today, log: Log, dates: Dates, sows: Sows, herd: Herd, health: Health, feed: Feed, money: Money, reports: Reports, team: Team }[
       sections.some((s) => s.id === section) ? section : 'today'
     ]

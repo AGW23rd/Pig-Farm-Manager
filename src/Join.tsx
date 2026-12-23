@@ -70,7 +70,7 @@ export function Join({ problem, join, example }: { problem: string; join: (code:
     <section className="welcome">
       <img className="logo" src="./logo.svg" alt="AMS AgriPro Farms" />
       <h1>AMS AgriPro farm app</h1>
-      <p>The farm’s records, jobs and reports, shared by the directors and workers of both farms.</p>
+      <p>The farm’s records, jobs and reports, shared by the directors, the farm manager and the farm assistants.</p>
       <InstallHelp />
       {first ? (
         <>

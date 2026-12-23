@@ -185,7 +185,7 @@ export function MoveForm({ farm, id, close, save }: Props) {
 export function StaffForm({ farm, id, close, save }: Props) {
   const s = farm.staff.find((x) => x.id === id)
   return (
-    <Dialog title={s ? s.name : 'New worker'} onClose={close}>
+    <Dialog title={s ? s.name : 'New staff member'} onClose={close}>
       <Form
         onSave={(v) => {
           const next: Staff = { id: s?.id ?? newId(), name: v.name, siteId: v.siteId, job: v.job, phone: v.phone, active: v.active !== 'No longer works here' }

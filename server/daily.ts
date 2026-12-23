@@ -1,31 +1,25 @@
 // Runs every hour. Tells each phone about the day's work once, and writes last month's report when a month ends.
 import { FARM_TIME, todayIso } from '../src/dates.ts'
-import { createEmptyFarm } from '../src/farm-data.ts'
 import type { FarmData } from '../src/farm-data.ts'
 import { reportFor, reportId, reportsDue } from '../src/report.ts'
 import { workFor } from '../src/rules.ts'
 import type { Task } from '../src/rules.ts'
-import { applyRows } from '../src/sync.ts'
-import type { Row } from '../src/sync.ts'
 import { quoteFor } from '../src/quotes.ts'
-import { notify, prepareDb, vapidKeys, writeOps } from './api.ts'
-import type { Db, Env } from './api.ts'
-
-const load = async (db: Db, where: string) =>
-  applyRows(createEmptyFarm(), (await db.prepare(`SELECT kind, rid, json, qty, gone, rev, by, at FROM records WHERE gone = 0 AND json IS NOT NULL AND (${where})`).all<Row>()).results)
+import { load, notify, prepareDb, vapidKeys, writeOps } from './api.ts'
+import type { Env } from './api.ts'
 
 export function farmClock(now: Date, timeZone: string) {
   const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' }).format(now)
   return { today: todayIso(now, timeZone), hour: Number(hour) }
 }
 
-/** What one person needs to hear: a worker gets their own farm and their own reminders, a director gets everything. */
+/** What one person needs to hear: a worker gets their own farm and their own reminders, a director or the farm manager gets everything. */
 export function messageFor(farm: FarmData, today: string, who: { role: string; siteId: string; staffId: string }, newReports: string[] = []) {
   const { late, today: due } = workFor(farm, today)
-  const mine = (t: Task) => who.role === 'Director' || (t.staffId ? t.staffId === who.staffId : !who.siteId || !t.siteId || t.siteId === who.siteId)
+  const mine = (t: Task) => who.role !== 'Worker' || (t.staffId ? t.staffId === who.staffId : !who.siteId || !t.siteId || t.siteId === who.siteId)
   const jobs = [...due.filter(mine), ...late.filter(mine)],
     dueCount = due.filter(mine).length
-  const news = who.role === 'Director' ? newReports.map((t) => `Ready to read: ${t}`) : []
+  const news = who.role !== 'Worker' ? newReports.map((t) => `Ready to read: ${t}`) : []
   if (!jobs.length && news.length) return { title: 'New farm report', body: [...news, '', quoteFor(today, farm.quotes)].join('\n') }
   if (!jobs.length) return null
   const lines = jobs.slice(0, 5).map((t, i) => `${t.sow ? `${t.sow.stage} ${t.name}` : t.name}: ${t.title}${i >= dueCount ? ' (late)' : ''}`)

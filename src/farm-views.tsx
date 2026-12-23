@@ -4,10 +4,10 @@ import { addDays, addMonths, besidePeriod, periodOf, showDate, showMonth, todayI
 import type { Period } from './dates.ts'
 import type { Job } from './dialogs.tsx'
 import { buildDocx } from './docx-export.ts'
-import type { FarmData, ReportDoc, SavedReport } from './farm-data.ts'
+import type { FarmData, ReportDoc, SavedReport, Stamped } from './farm-data.ts'
 import { newId } from './farm-data.ts'
 import { download, fileSafe, plural } from './format.ts'
-import { KINDS_SAVED, buildReport, reportId } from './report.ts'
+import { KINDS_SAVED, buildReport, reportId, withoutMoney } from './report.ts'
 import { datesToNote, diary, siteName } from './rules.ts'
 import type { DiaryLine } from './rules.ts'
 import { getFile, sendFile } from './shared.ts'
@@ -228,13 +228,15 @@ const sheetsOf = (doc: ReportDoc) => {
 
 export function Reports({ farm, change }: ViewProps) {
   const today = todayIso(),
-    { shared } = useAccess(),
+    { shared, director, me } = useAccess(),
     [period, setPeriod] = useState<Period>(() => periodOf(today, 'month')),
     [openId, setOpenId] = useState(''),
     [busy, setBusy] = useState(''),
     [problem, setProblem] = useState('')
   const open = farm.reports.find((r) => r.id === openId),
-    doc = open?.doc ?? buildReport(farm, period, today),
+    fresh = (p: Period) => (director ? buildReport(farm, p, today) : withoutMoney(buildReport(farm, p, today))),
+    doc = open?.doc ?? fresh(period),
+    mayRemove = (r: SavedReport & Stamped) => director || r.by === me?.name,
     notes = open?.notes ?? '',
     name = `${fileSafe(doc.farm)}-${fileSafe(doc.title)}`
   const saved = [...farm.reports].sort((a, b) => b.date.localeCompare(a.date) || b.savedOn.localeCompare(a.savedOn))
@@ -242,11 +244,11 @@ export function Reports({ farm, change }: ViewProps) {
     setOpenId('')
     setPeriod(besidePeriod(period, by))
   }
-  const store = (fresh: ReportDoc, p: Period) => {
+  const store = (made: ReportDoc, p: Period) => {
     const id = reportId(p),
       was = farm.reports.find((r) => r.id === id)
-    const next: SavedReport = { id, kind: KINDS_SAVED[p.kind], title: fresh.title, date: p.end, savedOn: today, notes: was?.notes ?? '', doc: fresh }
-    change((f) => ({ ...f, reports: [next, ...f.reports.filter((r) => r.id !== id)] }), `${fresh.title}: saved with today’s figures.`)
+    const next: SavedReport = { id, kind: KINDS_SAVED[p.kind], title: made.title, date: p.end, savedOn: today, notes: was?.notes ?? '', doc: made }
+    change((f) => ({ ...f, reports: [next, ...f.reports.filter((r) => r.id !== id)] }), `${made.title}: saved with today’s figures.`)
     setOpenId(id)
   }
   const addFile = async (file?: File) => {
@@ -316,7 +318,7 @@ export function Reports({ farm, change }: ViewProps) {
                   <button aria-pressed={r.id === openId} onClick={() => (r.file ? void openFile(r) : setOpenId(r.id === openId ? '' : r.id))}>
                     {r.id === openId ? 'Close' : 'Open'}
                   </button>
-                  {r.file && (
+                  {r.file && mayRemove(r) && (
                     <button className="danger" onClick={() => remove(r)}>
                       Remove
                     </button>
@@ -335,13 +337,15 @@ export function Reports({ farm, change }: ViewProps) {
             <button onClick={() => setOpenId('')}>← Live report</button>
             <button onClick={() => {
                 const p: Period = { kind: open.kind === 'Weekly' ? 'week' : open.kind === 'Yearly' ? 'year' : 'month', start: doc.start, end: doc.end }
-                store(buildReport(farm, p, today), p)
+                store(fresh(p), p)
               }}>
               Update the figures
             </button>
-            <button className="danger" onClick={() => remove(open)}>
-              Remove
-            </button>
+            {mayRemove(open) && (
+              <button className="danger" onClick={() => remove(open)}>
+                Remove
+              </button>
+            )}
           </div>
         ) : (
           <div className="filter">
@@ -384,7 +388,7 @@ export function Reports({ farm, change }: ViewProps) {
           }}
         >
           <label className="notes">
-            <span>Directors’ notes, shown at the top of the report</span>
+            <span>Notes, shown at the top of the report. The directors and the farm manager see them.</span>
             <textarea name="notes" rows={3} maxLength={5000} defaultValue={open.notes} />
           </label>
           <button>Save notes</button>

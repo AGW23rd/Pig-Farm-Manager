@@ -1,5 +1,10 @@
 // The shared farm: who may come in, what they may see and change, and one list of records for every phone.
-import { KINDS } from '../src/sync.ts'
+import { FARM_TIME, periodOf, todayIso } from '../src/dates.ts'
+import type { Period } from '../src/dates.ts'
+import { createEmptyFarm } from '../src/farm-data.ts'
+import type { SavedReport } from '../src/farm-data.ts'
+import { reportFor, withoutMoney } from '../src/report.ts'
+import { KINDS, applyRows } from '../src/sync.ts'
 import type { Op, Row } from '../src/sync.ts'
 import { newVapid, sendPush } from './push.ts'
 import type { Subscription, Vapid } from './push.ts'
@@ -9,7 +14,8 @@ type Statement = Bound & { bind(...values: unknown[]): Statement }
 export type Db = { prepare(sql: string): Statement; batch(list: Statement[]): Promise<unknown[]> }
 export type Env = { DB: Db; SETUP_CODE?: string; CONTACT?: string; fetch?: typeof fetch }
 
-export type Role = 'Director' | 'Worker'
+export type Role = 'Director' | 'Manager' | 'Worker'
+const ROLES: Role[] = ['Director', 'Manager', 'Worker']
 export type Me = { id: string; name: string; role: Role; siteId: string; staffId: string }
 
 const TABLES = `
@@ -45,12 +51,14 @@ const randomCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map((b)
 const cleanCode = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 const str = (v: unknown, max = 80) => String(v ?? '').trim().slice(0, max)
 
-const PRIVATE = ['transactions', 'reports'],
-  DIRECTORS_ONLY = [...PRIVATE, 'staff', 'sites', 'settings'],
+const DIRECTORS_ONLY = ['transactions', 'staff', 'sites', 'settings'],
   LONGEST = 30_000,
   LONGEST_REPORT = 900_000,
   MOST_PARTS = 12,
   PART = 900_000
+
+export const load = async (db: Db, where: string) =>
+  applyRows(createEmptyFarm(), (await db.prepare(`SELECT kind, rid, json, qty, gone, rev, by, at FROM records WHERE gone = 0 AND json IS NOT NULL AND (${where})`).all<Row>()).results)
 
 async function whoIs(db: Db, request: Request): Promise<{ me: Me; token: string }> {
   const token = await hash((request.headers.get('Authorization') ?? '').replace(/^Bearer /, ''))
@@ -121,7 +129,7 @@ async function limitWorker(db: Db, me: Me, ops: Ready[], refused: { id: string; 
         refused.push({ id: o.id, why })
         return false
       }
-    if (DIRECTORS_ONLY.includes(o.kind)) return no('Only a director can change that.')
+    if (DIRECTORS_ONLY.includes(o.kind) || (o.kind === 'reports' && me.role !== 'Manager')) return no('Only a director can change that.')
     if (o.gone && old && old.creator !== me.id && o.kind !== 'doneSteps') return no('Only a director can delete what someone else recorded.')
     if (o.kind === 'feedItems') {
       if (!old || old.gone || o.gone) return no('Only a director can add or remove a feed.')
@@ -134,6 +142,40 @@ async function limitWorker(db: Db, me: Me, ops: Ready[], refused: { id: string; 
     }
     return true
   })
+}
+
+/** The farm manager's phone has no money on it, so the report they save is written again here from all the records. */
+async function managerReports(db: Db, me: Me, ops: Ready[], refused: { id: string; why: string }[], now: string) {
+  const ready: Ready[] = []
+  for (const o of ops) {
+    const old = await db.prepare("SELECT json, creator, gone FROM records WHERE kind = 'reports' AND rid = ?").bind(o.rid).first<{ json: string; creator: string; gone: number }>(),
+      sent = o.json ? (JSON.parse(o.json) as SavedReport) : null
+    if (o.gone || !sent) {
+      ready.push({ ...o, json: null })
+      continue
+    }
+    if (sent.kind === 'File') {
+      if (old && old.creator !== me.id) refused.push({ id: o.id, why: 'Only a director can change that file.' })
+      else ready.push({ ...o, json: JSON.stringify({ ...sent, doc: undefined }) })
+      continue
+    }
+    const was = old && !old.gone ? (JSON.parse(old.json) as SavedReport) : null,
+      notes = str(sent.notes, 5000)
+    if (was && (was.kind === 'File' || was.file)) {
+      refused.push({ id: o.id, why: 'Only a director can change that file.' })
+      continue
+    }
+    if (was?.doc && JSON.stringify(withoutMoney(was.doc)) === JSON.stringify(sent.doc)) {
+      ready.push({ ...o, json: JSON.stringify({ ...was, notes }) })
+      continue
+    }
+    const [, kind, start] = /^(week|month|year)-(\d{4}-\d\d-\d\d)$/.exec(o.rid) ?? [],
+      period = start && !Number.isNaN(Date.parse(start)) ? periodOf(start, kind as Period['kind']) : null,
+      report = period?.start === start && period ? reportFor(await load(db, "kind <> 'reports'"), period, todayIso(new Date(now), FARM_TIME)) : null
+    if (report) ready.push({ ...o, json: JSON.stringify({ ...report, notes }) })
+    else refused.push({ id: o.id, why: 'Nothing was recorded in that time, so there is no report to save.' })
+  }
+  return ready
 }
 
 export async function writeOps(db: Db, ops: Ready[], person: string, by: string, now: string) {
@@ -175,19 +217,29 @@ async function sync(db: Db, me: Me, token: string, body: { since?: number; ops?:
   }
   const worker = me.role !== 'Director'
   if (worker && ops.length) ops = await limitWorker(db, me, ops, refused)
-  await writeOps(db, ops, me.id, me.name, now)
-  const LIMIT = 800
-  const rows = (
+  const reports = me.role === 'Manager' ? ops.filter((o) => o.kind === 'reports') : []
+  await writeOps(db, reports.length ? ops.filter((o) => o.kind !== 'reports') : ops, me.id, me.name, now)
+  if (reports.length) await writeOps(db, await managerReports(db, me, reports, refused, now), me.id, me.name, now)
+  const LIMIT = 800,
+    hidden = me.role === 'Director' ? '' : me.role === 'Manager' ? "AND kind <> 'transactions'" : "AND kind NOT IN ('transactions', 'reports')"
+  const all = (
     await db
       .prepare(
-        `SELECT kind, rid, ${worker ? "json_remove(json, '$.cost', '$.costPerKg') AS json" : 'json'}, qty, gone, rev, by, at FROM records
-         WHERE rev > ? ${worker ? `AND kind NOT IN (${PRIVATE.map((k) => `'${k}'`).join()})` : ''} ORDER BY rev LIMIT ${LIMIT}`,
+        `SELECT kind, rid, ${worker ? "json_remove(json, '$.cost', '$.costPerKg') AS json" : 'json'}, qty, gone, rev, by, at, creator FROM records
+         WHERE rev > ? ${hidden} ORDER BY rev LIMIT ${LIMIT}`,
       )
       .bind(Number(body.since) || 0)
-      .all<Row>()
+      .all<Row & { creator: string }>()
   ).results
+  const rows = all.flatMap(({ creator, ...row }): Row[] => {
+    if (me.role !== 'Manager' || row.kind !== 'reports' || !row.json) return [row]
+    const report = JSON.parse(row.json) as SavedReport
+    // An uploaded file can have money in it, and nobody has checked. Only the person who added it and the directors see it.
+    if (report.kind === 'File' || report.file) return creator === me.id ? [row] : []
+    return [{ ...row, json: JSON.stringify(report.doc ? { ...report, doc: withoutMoney(report.doc) } : report) }]
+  })
   await db.prepare('UPDATE devices SET seen = ? WHERE token = ?').bind(now, token).run()
-  return { me, rows, refused, more: rows.length === LIMIT, rev: rows.at(-1)?.rev ?? (Number(body.since) || 0) }
+  return { me, rows, refused, more: all.length === LIMIT, rev: all.at(-1)?.rev ?? (Number(body.since) || 0) }
 }
 
 async function invite(db: Db, person: string, now: string) {
@@ -257,7 +309,10 @@ async function route(request: Request, env: Env, path: string[], now: string): P
     return {}
   }
 
-  if (me.role !== 'Director') throw new Refusal(403, 'Only a director can do that.')
+  if (me.role === 'Manager' && head === 'files' && id) {
+    const record = await db.prepare("SELECT creator FROM records WHERE kind = 'reports' AND rid = ?").bind(id).first<{ creator: string }>()
+    if (record ? record.creator !== me.id : method !== 'PUT') throw new Refusal(403, 'Only a director can open that file.')
+  } else if (me.role !== 'Director') throw new Refusal(403, 'Only a director can do that.')
   if (head === 'people') {
     if (method === 'GET')
       return {
@@ -277,13 +332,21 @@ async function route(request: Request, env: Env, path: string[], now: string): P
       if (!name) throw new Refusal(400, 'Type a name.')
       await db
         .prepare('INSERT INTO people (id, name, role, site_id, staff_id) VALUES (?, ?, ?, ?, ?)')
-        .bind(person, name, p.role === 'Director' ? 'Director' : 'Worker', str(p.siteId), str(p.staffId))
+        .bind(person, name, ROLES.find((r) => r === p.role) ?? 'Worker', str(p.siteId), str(p.staffId))
         .run()
       return { code: await invite(db, person, now) }
     }
     const person = await db.prepare('SELECT id FROM people WHERE id = ? AND active = 1').bind(id).first<{ id: string }>()
     if (!person) throw new Refusal(404, 'That person is no longer on the list.')
     if (method === 'POST' && last === 'code') return { code: await invite(db, person.id, now) }
+    if (method === 'POST' && last === 'role') {
+      if (person.id === me.id) throw new Refusal(400, 'You cannot change your own role. Ask another director.')
+      const { role: wanted } = await body<{ role?: string }>(),
+        role = ROLES.find((r) => r === wanted)
+      if (!role) throw new Refusal(400, 'Choose what they are.')
+      await db.prepare('UPDATE people SET role = ? WHERE id = ?').bind(role, person.id).run()
+      return {}
+    }
     if (method === 'DELETE') {
       if (person.id === me.id) throw new Refusal(400, 'You cannot remove yourself. Ask another director.')
       await db.batch([

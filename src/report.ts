@@ -3,7 +3,7 @@ import { addDays, addMonths, besidePeriod, periodOf, showDate, showMonth, weekNu
 import type { Period } from './dates.ts'
 import { PIG_STAGES } from './farm-data.ts'
 import type { FarmData, ReportDoc, ReportSection, SavedReport } from './farm-data.ts'
-import { kg, money, one, plural, tagOf, treated } from './format.ts'
+import { bags, money, one, plural, tagOf, treated } from './format.ts'
 import { clearFrom, countTotal, datesToNote, diary, farmReport, herdBySite, lowFeed, performance, siteName, siteOf, sowScores, workFor } from './rules.ts'
 
 export const reportId = (p: Period) => `${p.kind}-${p.start}`
@@ -200,12 +200,12 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
   sections.push({
     title: 'Feed and money',
     stats: [
-      { label: 'feed given', value: kg(r.feedKg) },
+      { label: 'feed given', value: bags(r.feedKg) },
       { label: 'feed given, at cost', value: m(r.feedCost) },
       { label: 'money in', value: m(r.money.income) },
       { label: 'money out', value: m(r.money.expenses) },
     ],
-    text: low.length ? [`Running low: ${low.map((f) => `${f.name} (${kg(f.quantityKg)})`).join(', ')}.`] : [],
+    text: low.length ? [`Running low: ${low.map((f) => `${f.name} ${bags(f.quantityKg)}`).join(', ')}.`] : [],
   })
 
   const open = workFor(farm, asOf).unanswered
@@ -230,11 +230,30 @@ export function buildReport(farm: FarmData, p: Period, today: string): ReportDoc
 const hasRecords = (farm: FarmData, p: Period) => diary(farm, p).length > 0 || farmReport(farm, p).money.rows.length > 0
 
 export const KINDS_SAVED = { week: 'Weekly', month: 'Monthly', year: 'Yearly' } as const
+const MONEY = ['in minus out', 'money in', 'money out', 'feed given, at cost']
+const isMoney = (label: unknown) => MONEY.includes(String(label).toLowerCase())
+/** The same report for the farm manager, who runs the farm but does not see its money. */
+export function withoutMoney(doc: ReportDoc): ReportDoc {
+  return {
+    ...doc,
+    sections: doc.sections.map((s) => {
+      const keep = s.table?.head.map((h) => !isMoney(h)) ?? []
+      return {
+        ...s,
+        title: s.title === 'Feed and money' ? 'Feed' : s.title,
+        ...(s.stats && { stats: s.stats.filter((x) => !isMoney(x.label)) }),
+        ...(s.text && { text: s.text.filter((t) => !/^(No money|Money) recorded /.test(t)) }),
+        ...(s.table && { table: { head: s.table.head.filter((_, i) => keep[i]), rows: s.table.rows.filter((r) => !isMoney(r[0])).map((r) => r.filter((_, i) => keep[i])) } }),
+      }
+    }),
+  }
+}
+
 /** Before this the farm wrote its reports by hand, and the app does not hold everything they do. */
 const WRITES_FROM = '2026-12-20'
-/** The reports that should exist by today: last week's, last month's and last year's. */
+/** The reports that should exist by today: last week's, last month's and last year's. The 2026 one is made from the farm's own monthly reports. */
 export const reportsDue = (today: string): Period[] =>
-  (['week', 'month', 'year'] as const).map((kind) => besidePeriod(periodOf(today, kind), -1)).filter((p) => p.end >= WRITES_FROM)
+  (['week', 'month', 'year'] as const).map((kind) => besidePeriod(periodOf(today, kind), -1)).filter((p) => p.end >= WRITES_FROM && !(p.kind === 'year' && p.start < '2027'))
 
 /** A finished period's report, ready to keep, or null when nothing was recorded in it. */
 export function reportFor(farm: FarmData, p: Period, today: string): Omit<SavedReport, 'id'> & { id: string } | null {
